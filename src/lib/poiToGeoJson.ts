@@ -9,6 +9,8 @@ import type {
 } from '../types/poi'
 
 const FALLBACK_COLOR = '#355c7d'
+const LIGHT_STROKE_COLOR = '#fffaf0'
+const DARK_STROKE_COLOR = '#24445c'
 
 export function portableTextToPlainText(blocks: PoiDescriptionBlock[] | null): string {
   if (!blocks?.length) {
@@ -39,12 +41,22 @@ function normalizeColor(color: string | null): string {
   return /^#[0-9a-f]{6}$/i.test(color) ? color : FALLBACK_COLOR
 }
 
+function getStrokeColor(fillColor: string): string {
+  const red = Number.parseInt(fillColor.slice(1, 3), 16)
+  const green = Number.parseInt(fillColor.slice(3, 5), 16)
+  const blue = Number.parseInt(fillColor.slice(5, 7), 16)
+
+  const luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
+  return luminance > 0.78 ? DARK_STROKE_COLOR : LIGHT_STROKE_COLOR
+}
+
 export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | null {
   if (!isValidCoordinate(record)) {
     return null
   }
 
   const featureId = `${record.slug}-${index}`
+  const color = normalizeColor(record.color)
 
   return {
     id: featureId,
@@ -54,7 +66,7 @@ export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | nul
       coordinates: [record.coordinates.lng, record.coordinates.lat],
     },
     properties: {
-      color: normalizeColor(record.color),
+      color,
       description: portableTextToPlainText(record.description),
       districts: record.districts,
       eventCount: record.events.length,
@@ -64,6 +76,7 @@ export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | nul
       organizations: record.organizations,
       people: record.people,
       slug: record.slug,
+      strokeColor: getStrokeColor(color),
       title: record.title,
     },
   }

@@ -57,6 +57,7 @@ export interface PoiFeatureProperties {
   organizations: string[]
   people: string[]
   slug: string
+  strokeColor: string
   title: string
 }
 

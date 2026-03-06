@@ -32,9 +32,7 @@ const loadError = ref("");
 const allFeatures = ref<PoiFeature[]>([]);
 const activeEvent = ref<PoiEvent | null>(null);
 const eventPanelWidth = ref(50);
-
-let isResizingEventPanel = false;
-let resizingPointerId: number | null = null;
+const isResizingEventPanel = ref(false);
 
 let updateFrame = 0;
 
@@ -160,35 +158,20 @@ function clampEventPanelWidth(nextWidth: number): number {
   return Math.min(Math.max(nextWidth, 32), 90);
 }
 
-function startEventPanelResize(event: PointerEvent): void {
-  isResizingEventPanel = true;
-  resizingPointerId = event.pointerId;
-  (event.currentTarget as HTMLElement | null)?.setPointerCapture(
-    event.pointerId,
-  );
+function startEventPanelResize(): void {
+  isResizingEventPanel.value = true;
   document.body.style.cursor = "col-resize";
   document.body.style.userSelect = "none";
 }
 
-function stopEventPanelResize(event?: PointerEvent): void {
-  if (event && resizingPointerId !== null && event.pointerId !== resizingPointerId) {
-    return;
-  }
-
-  if (event && resizingPointerId !== null) {
-    (event.currentTarget as HTMLElement | null)?.releasePointerCapture?.(
-      resizingPointerId,
-    );
-  }
-
-  isResizingEventPanel = false;
-  resizingPointerId = null;
+function stopEventPanelResize(): void {
+  isResizingEventPanel.value = false;
   document.body.style.cursor = "";
   document.body.style.userSelect = "";
 }
 
-function handlePointerMove(event: PointerEvent): void {
-  if (!isResizingEventPanel) {
+function handlePointerMove(event: MouseEvent): void {
+  if (!isResizingEventPanel.value) {
     return;
   }
 
@@ -350,7 +333,7 @@ function initializeMap(): void {
           11,
         ],
         "circle-color": ["coalesce", ["get", "color"], "#355c7d"],
-        "circle-stroke-color": "#fffaf0",
+        "circle-stroke-color": ["coalesce", ["get", "strokeColor"], "#fffaf0"],
         "circle-stroke-width": 1.5,
         "circle-opacity": 0.9,
       },
@@ -439,9 +422,8 @@ function initializeMap(): void {
 }
 
 onMounted(() => {
-  window.addEventListener("pointermove", handlePointerMove);
-  window.addEventListener("pointerup", stopEventPanelResize);
-  window.addEventListener("pointercancel", stopEventPanelResize);
+  window.addEventListener("mousemove", handlePointerMove);
+  window.addEventListener("mouseup", stopEventPanelResize);
 
   void (async () => {
     try {
@@ -459,9 +441,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("pointermove", handlePointerMove);
-  window.removeEventListener("pointerup", stopEventPanelResize);
-  window.removeEventListener("pointercancel", stopEventPanelResize);
+  window.removeEventListener("mousemove", handlePointerMove);
+  window.removeEventListener("mouseup", stopEventPanelResize);
   stopEventPanelResize();
   cancelAnimationFrame(updateFrame);
   closeDetails();
@@ -570,9 +551,7 @@ onBeforeUnmount(() => {
         type="button"
         class="event-panel-resizer"
         aria-label="Resize event panel"
-        @pointerdown.prevent="startEventPanelResize"
-        @pointerup="stopEventPanelResize"
-        @pointercancel="stopEventPanelResize"
+        @mousedown.prevent="startEventPanelResize"
       />
 
       <div class="event-panel-header">
@@ -611,6 +590,11 @@ onBeforeUnmount(() => {
         />
       </div>
     </aside>
+    <div
+      v-if="isResizingEventPanel"
+      class="event-panel-resize-scrim"
+      aria-hidden="true"
+    />
   </div>
 </template>
 
@@ -785,6 +769,14 @@ onBeforeUnmount(() => {
   border-left: 1px solid rgba(36, 68, 92, 0.14);
   box-shadow: -18px 0 45px rgba(27, 36, 48, 0.14);
   z-index: 5;
+}
+
+.event-panel-resize-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  cursor: col-resize;
+  background: transparent;
 }
 
 .event-panel-resizer {
