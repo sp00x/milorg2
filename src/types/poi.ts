@@ -1,0 +1,74 @@
+export interface PoiEvent {
+  date: string
+  slug: string
+  title: string
+}
+
+export interface PoiLink {
+  link: string
+  title: string
+}
+
+export interface PoiBlockChild {
+  _key: string
+  _type: string
+  text?: string
+}
+
+export interface PoiDescriptionBlock {
+  _key: string
+  _type: string
+  children?: PoiBlockChild[]
+  style?: string
+}
+
+export interface PoiCoordinates {
+  lat: number
+  lng: number
+}
+
+export interface PoiRecord {
+  color: string | null
+  coordinates: PoiCoordinates | null
+  description: PoiDescriptionBlock[] | null
+  districts: string[]
+  events: PoiEvent[]
+  gallery: unknown[]
+  links: PoiLink[]
+  movie: string | null
+  organizations: string[]
+  people: string[]
+  slug: string
+  title: string
+}
+
+export interface PoiDataset {
+  result: PoiRecord[]
+}
+
+export interface PoiFeatureProperties {
+  color: string
+  description: string
+  districts: string[]
+  eventCount: number
+  eventTitles: string[]
+  organizations: string[]
+  people: string[]
+  slug: string
+  title: string
+}
+
+export interface PoiFeature {
+  id: string
+  type: 'Feature'
+  geometry: {
+    type: 'Point'
+    coordinates: [number, number]
+  }
+  properties: PoiFeatureProperties
+}
+
+export interface PoiFeatureCollection {
+  type: 'FeatureCollection'
+  features: PoiFeature[]
+}

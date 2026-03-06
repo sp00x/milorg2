@@ -1,0 +1,132 @@
+import type { LngLatBoundsLike, LngLatLike } from 'maplibre-gl'
+
+import type {
+  PoiDataset,
+  PoiDescriptionBlock,
+  PoiFeature,
+  PoiFeatureCollection,
+  PoiRecord,
+} from '../types/poi'
+
+const FALLBACK_COLOR = '#355c7d'
+
+export function portableTextToPlainText(blocks: PoiDescriptionBlock[] | null): string {
+  if (!blocks?.length) {
+    return ''
+  }
+
+  return blocks
+    .flatMap((block) => block.children ?? [])
+    .map((child) => child.text?.trim() ?? '')
+    .filter(Boolean)
+    .join(' ')
+}
+
+export function isValidCoordinate(record: PoiRecord): record is PoiRecord & { coordinates: { lat: number; lng: number } } {
+  if (!record.coordinates) {
+    return false
+  }
+
+  const { lat, lng } = record.coordinates
+  return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+}
+
+function normalizeColor(color: string | null): string {
+  if (!color) {
+    return FALLBACK_COLOR
+  }
+
+  return /^#[0-9a-f]{6}$/i.test(color) ? color : FALLBACK_COLOR
+}
+
+export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | null {
+  if (!isValidCoordinate(record)) {
+    return null
+  }
+
+  return {
+    id: `${record.slug}-${index}`,
+    type: 'Feature',
+    geometry: {
+      type: 'Point',
+      coordinates: [record.coordinates.lng, record.coordinates.lat],
+    },
+    properties: {
+      color: normalizeColor(record.color),
+      description: portableTextToPlainText(record.description),
+      districts: record.districts,
+      eventCount: record.events.length,
+      eventTitles: record.events.map((event) => event.title),
+      organizations: record.organizations,
+      people: record.people,
+      slug: record.slug,
+      title: record.title,
+    },
+  }
+}
+
+export function datasetToFeatureCollection(dataset: PoiDataset): PoiFeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: dataset.result
+      .map((record, index) => toPoiFeature(record, index))
+      .filter((feature): feature is PoiFeature => feature !== null),
+  }
+}
+
+export function getDatasetBounds(features: PoiFeature[]): LngLatBoundsLike {
+  const first = features[0]
+  if (!first) {
+    return [8.2, 58.5, 11.1, 61.2]
+  }
+
+  let minLng = first.geometry.coordinates[0]
+  let maxLng = first.geometry.coordinates[0]
+  let minLat = first.geometry.coordinates[1]
+  let maxLat = first.geometry.coordinates[1]
+
+  for (const feature of features) {
+    const [lng, lat] = feature.geometry.coordinates
+    minLng = Math.min(minLng, lng)
+    maxLng = Math.max(maxLng, lng)
+    minLat = Math.min(minLat, lat)
+    maxLat = Math.max(maxLat, lat)
+  }
+
+  return [minLng, minLat, maxLng, maxLat]
+}
+
+export function filterFeaturesByBounds(
+  features: PoiFeature[],
+  bounds: { getWest: () => number; getEast: () => number; getSouth: () => number; getNorth: () => number },
+  padFactor = 0.2,
+): PoiFeature[] {
+  const west = bounds.getWest()
+  const east = bounds.getEast()
+  const south = bounds.getSouth()
+  const north = bounds.getNorth()
+
+  const lngPadding = Math.max((east - west) * padFactor, 0.2)
+  const latPadding = Math.max((north - south) * padFactor, 0.2)
+
+  const paddedWest = west - lngPadding
+  const paddedEast = east + lngPadding
+  const paddedSouth = south - latPadding
+  const paddedNorth = north + latPadding
+
+  return features.filter((feature) => {
+    const [lng, lat] = feature.geometry.coordinates
+    return lng >= paddedWest && lng <= paddedEast && lat >= paddedSouth && lat <= paddedNorth
+  })
+}
+
+export function asFeatureCollection(features: PoiFeature[]): PoiFeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features,
+  }
+}
+
+export function toLngLat(coordinates: [number, number]): LngLatLike {
+  return coordinates
+}
