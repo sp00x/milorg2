@@ -34,6 +34,7 @@ const activeEvent = ref<PoiEvent | null>(null);
 const eventPanelWidth = ref(50);
 
 let isResizingEventPanel = false;
+let resizingPointerId: number | null = null;
 
 let updateFrame = 0;
 
@@ -159,14 +160,29 @@ function clampEventPanelWidth(nextWidth: number): number {
   return Math.min(Math.max(nextWidth, 32), 90);
 }
 
-function startEventPanelResize(): void {
+function startEventPanelResize(event: PointerEvent): void {
   isResizingEventPanel = true;
+  resizingPointerId = event.pointerId;
+  (event.currentTarget as HTMLElement | null)?.setPointerCapture(
+    event.pointerId,
+  );
   document.body.style.cursor = "col-resize";
   document.body.style.userSelect = "none";
 }
 
-function stopEventPanelResize(): void {
+function stopEventPanelResize(event?: PointerEvent): void {
+  if (event && resizingPointerId !== null && event.pointerId !== resizingPointerId) {
+    return;
+  }
+
+  if (event && resizingPointerId !== null) {
+    (event.currentTarget as HTMLElement | null)?.releasePointerCapture?.(
+      resizingPointerId,
+    );
+  }
+
   isResizingEventPanel = false;
+  resizingPointerId = null;
   document.body.style.cursor = "";
   document.body.style.userSelect = "";
 }
@@ -425,6 +441,7 @@ function initializeMap(): void {
 onMounted(() => {
   window.addEventListener("pointermove", handlePointerMove);
   window.addEventListener("pointerup", stopEventPanelResize);
+  window.addEventListener("pointercancel", stopEventPanelResize);
 
   void (async () => {
     try {
@@ -444,6 +461,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("pointermove", handlePointerMove);
   window.removeEventListener("pointerup", stopEventPanelResize);
+  window.removeEventListener("pointercancel", stopEventPanelResize);
   stopEventPanelResize();
   cancelAnimationFrame(updateFrame);
   closeDetails();
@@ -553,6 +571,8 @@ onBeforeUnmount(() => {
         class="event-panel-resizer"
         aria-label="Resize event panel"
         @pointerdown.prevent="startEventPanelResize"
+        @pointerup="stopEventPanelResize"
+        @pointercancel="stopEventPanelResize"
       />
 
       <div class="event-panel-header">
