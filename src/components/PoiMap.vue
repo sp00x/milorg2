@@ -124,11 +124,15 @@ function openFeaturePopup(feature: PoiFeature): void {
 }
 
 function findFeatureById(id: string | number | undefined): PoiFeature | null {
+  if (typeof id === 'number') {
+    return allFeatures.value[id] ?? null
+  }
+
   if (typeof id !== 'string') {
     return null
   }
 
-  return allFeatures.value.find((feature) => feature.id === id) ?? null
+  return allFeatures.value.find((feature) => feature.id === id || feature.properties.featureId === id) ?? null
 }
 
 function initializeMap(): void {
@@ -239,7 +243,8 @@ function initializeMap(): void {
   })
 
   instance.on('click', POINTS_LAYER_ID, (event) => {
-    const featureId = event.features?.[0]?.id
+    const clickedFeature = event.features?.[0]
+    const featureId = clickedFeature?.properties?.featureId ?? clickedFeature?.id
     const feature = findFeatureById(featureId)
     if (!feature) {
       return

@@ -52,6 +52,7 @@ export interface PoiFeatureProperties {
   districts: string[]
   eventCount: number
   eventTitles: string[]
+  featureId: string
   organizations: string[]
   people: string[]
   slug: string

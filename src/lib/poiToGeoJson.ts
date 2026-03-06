@@ -44,8 +44,10 @@ export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | nul
     return null
   }
 
+  const featureId = `${record.slug}-${index}`
+
   return {
-    id: `${record.slug}-${index}`,
+    id: featureId,
     type: 'Feature',
     geometry: {
       type: 'Point',
@@ -57,6 +59,7 @@ export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | nul
       districts: record.districts,
       eventCount: record.events.length,
       eventTitles: record.events.map((event) => event.title),
+      featureId,
       organizations: record.organizations,
       people: record.people,
       slug: record.slug,
