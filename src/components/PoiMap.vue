@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import maplibregl from "maplibre-gl";
 
 import {
@@ -30,6 +37,8 @@ const popup = shallowRef<maplibregl.Popup | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 const allFeatures = ref<PoiFeature[]>([]);
+const selectedOrganization = ref("");
+const selectedDistrict = ref("");
 const activeEvent = ref<PoiEvent | null>(null);
 const eventPanelWidth = ref(50);
 const isResizingEventPanel = ref(false);
@@ -51,6 +60,32 @@ const activeEventUrl = computed(() => {
 const eventPanelStyle = computed(() => ({
   width: `min(${eventPanelWidth.value}vw, 960px)`,
 }));
+const organizationOptions = computed(() =>
+  Array.from(
+    new Set(
+      allFeatures.value.flatMap((feature) => feature.properties.organizations),
+    ),
+  ).sort((left, right) => left.localeCompare(right, "nb-NO")),
+);
+const districtOptions = computed(() =>
+  Array.from(
+    new Set(
+      allFeatures.value.flatMap((feature) => feature.properties.districts),
+    ),
+  ).sort((left, right) => left.localeCompare(right, "nb-NO")),
+);
+const filteredFeatures = computed(() =>
+  allFeatures.value.filter((feature) => {
+    const matchesOrganization =
+      !selectedOrganization.value ||
+      feature.properties.organizations.includes(selectedOrganization.value);
+    const matchesDistrict =
+      !selectedDistrict.value ||
+      feature.properties.districts.includes(selectedDistrict.value);
+
+    return matchesOrganization && matchesDistrict;
+  }),
+);
 
 type MapHashState = {
   center: [number, number];
@@ -85,7 +120,10 @@ function updateVisibleFeatures(): void {
   }
 
   const currentBounds = map.value.getBounds();
-  const nextFeatures = filterFeaturesByBounds(allFeatures.value, currentBounds);
+  const nextFeatures = filterFeaturesByBounds(
+    filteredFeatures.value,
+    currentBounds,
+  );
   setVisibleFeatures(nextFeatures);
 }
 
@@ -440,6 +478,20 @@ onMounted(() => {
   })();
 });
 
+watch(
+  [filteredFeatures, selectedFeature],
+  ([nextFeatures, currentSelection]) => {
+    if (
+      currentSelection &&
+      !nextFeatures.some((feature) => feature.id === currentSelection.id)
+    ) {
+      closeDetails();
+    }
+
+    queueVisibleFeatureUpdate();
+  },
+);
+
 onBeforeUnmount(() => {
   window.removeEventListener("mousemove", handlePointerMove);
   window.removeEventListener("mouseup", stopEventPanelResize);
@@ -460,6 +512,33 @@ onBeforeUnmount(() => {
         <p class="lede">
           An attempt at an easier way of exploring the dataset.
         </p>
+        <div class="filter-controls">
+          <label class="filter-field">
+            <select v-model="selectedOrganization">
+              <option value="">All organizations</option>
+              <option
+                v-for="organization in organizationOptions"
+                :key="organization"
+                :value="organization"
+              >
+                {{ organization }}
+              </option>
+            </select>
+          </label>
+
+          <label class="filter-field">
+            <select v-model="selectedDistrict">
+              <option value="">All districts</option>
+              <option
+                v-for="district in districtOptions"
+                :key="district"
+                :value="district"
+              >
+                {{ district }}
+              </option>
+            </select>
+          </label>
+        </div>
         <p v-if="loading" class="status-text">Loading dataset...</p>
         <p v-else-if="loadError" class="status-text error-text">
           {{ loadError }}
@@ -566,8 +645,22 @@ onBeforeUnmount(() => {
             class="open-external-link"
             target="_blank"
             rel="noreferrer"
+            aria-label="Open event in new tab"
           >
-            Open in new tab
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              class="open-external-icon"
+            >
+              <path
+                d="M14 5h5v5m0-5-8 8M10 7H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-3"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="1.8"
+              />
+            </svg>
           </a>
           <button
             type="button"
@@ -634,6 +727,39 @@ onBeforeUnmount(() => {
 .panel-copy {
   display: grid;
   gap: 0.8rem;
+}
+
+.filter-controls {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.filter-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.filter-field span {
+  color: #7b5b3d;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.filter-field select {
+  width: 100%;
+  min-height: 2.8rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid rgba(36, 68, 92, 0.14);
+  border-radius: 14px;
+  background: rgba(255, 252, 246, 0.88);
+  color: #12202d;
+}
+
+.filter-field select:focus {
+  outline: 2px solid rgba(36, 68, 92, 0.2);
+  outline-offset: 2px;
 }
 
 .eyebrow {
@@ -826,15 +952,20 @@ onBeforeUnmount(() => {
 .open-external-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-height: 2.4rem;
-  padding: 0.55rem 0.9rem;
+  min-width: 2.4rem;
+  padding: 0;
   border: 1px solid rgba(36, 68, 92, 0.18);
   border-radius: 999px;
   background: rgba(255, 250, 240, 0.96);
   color: #24445c;
-  font-size: 0.9rem;
-  font-weight: 700;
   text-decoration: none;
+}
+
+.open-external-icon {
+  width: 1rem;
+  height: 1rem;
 }
 
 .close-panel-button {
