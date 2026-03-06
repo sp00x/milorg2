@@ -9,7 +9,7 @@ import {
   getDatasetBounds,
   toLngLat,
 } from '../lib/poiToGeoJson'
-import type { PoiDataset, PoiFeature, PoiFeatureCollection } from '../types/poi'
+import type { PoiDataset, PoiEvent, PoiFeature, PoiFeatureCollection } from '../types/poi'
 
 const SOURCE_ID = 'pois'
 const CLUSTERS_LAYER_ID = 'poi-clusters'
@@ -25,12 +25,26 @@ const popup = shallowRef<maplibregl.Popup | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const allFeatures = ref<PoiFeature[]>([])
+const activeEvent = ref<PoiEvent | null>(null)
+const eventPanelWidth = ref(50)
+
+let isResizingEventPanel = false
 
 let updateFrame = 0
 
 const totalCount = computed(() => allFeatures.value.length)
 const hiddenCount = computed(() => Math.max(totalCount.value - visibleCount.value, 0))
 const selectedDescription = computed(() => selectedFeature.value?.properties.description ?? 'No description available.')
+const activeEventUrl = computed(() => {
+  if (!activeEvent.value) {
+    return ''
+  }
+
+  return `https://norskmotstandsbevegelse.no/events/${activeEvent.value.slug}`
+})
+const eventPanelStyle = computed(() => ({
+  width: `min(${eventPanelWidth.value}vw, 960px)`,
+}))
 
 async function loadDataset(): Promise<void> {
   const response = await fetch(`${import.meta.env.BASE_URL}data.json`)
@@ -84,8 +98,55 @@ function resetView(): void {
 
 function closeDetails(): void {
   selectedFeature.value = null
+  activeEvent.value = null
   popup.value?.remove()
   popup.value = null
+}
+
+function openEvent(event: PoiEvent): void {
+  activeEvent.value = event
+}
+
+function closeEventPanel(): void {
+  activeEvent.value = null
+}
+
+function clampEventPanelWidth(nextWidth: number): number {
+  return Math.min(Math.max(nextWidth, 32), 90)
+}
+
+function startEventPanelResize(): void {
+  isResizingEventPanel = true
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+}
+
+function stopEventPanelResize(): void {
+  isResizingEventPanel = false
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+}
+
+function handlePointerMove(event: PointerEvent): void {
+  if (!isResizingEventPanel) {
+    return
+  }
+
+  const nextWidth = ((window.innerWidth - event.clientX) / window.innerWidth) * 100
+  eventPanelWidth.value = clampEventPanelWidth(nextWidth)
+}
+
+function formatEventDate(date: string): string {
+  const parsed = new Date(date)
+  if (Number.isNaN(parsed.getTime())) {
+    return date
+  }
+
+  return new Intl.DateTimeFormat('nb-NO', {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+  }).format(parsed)
 }
 
 function formatList(values: string[]): string {
@@ -98,8 +159,10 @@ function openFeaturePopup(feature: PoiFeature): void {
     return
   }
 
-  closeDetails()
   selectedFeature.value = feature
+  activeEvent.value = null
+  popup.value?.remove()
+  popup.value = null
 
   const [lng, lat] = feature.geometry.coordinates
   const popupHtml = [
@@ -280,6 +343,9 @@ function initializeMap(): void {
 }
 
 onMounted(() => {
+  window.addEventListener('pointermove', handlePointerMove)
+  window.addEventListener('pointerup', stopEventPanelResize)
+
   void (async () => {
     try {
       await loadDataset()
@@ -293,6 +359,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('pointermove', handlePointerMove)
+  window.removeEventListener('pointerup', stopEventPanelResize)
+  stopEventPanelResize()
   cancelAnimationFrame(updateFrame)
   closeDetails()
   map.value?.remove()
@@ -346,11 +415,37 @@ onBeforeUnmount(() => {
             <dt>Organizations</dt>
             <dd>{{ selectedFeature.properties.organizations.join(', ') || 'None' }}</dd>
           </div>
-          <div>
-            <dt>Events</dt>
-            <dd>{{ selectedFeature.properties.eventTitles.join('; ') || 'None' }}</dd>
-          </div>
         </dl>
+
+        <div class="event-section">
+          <div class="event-section-header">
+            <h3>Events</h3>
+            <span>{{ selectedFeature.properties.eventCount }}</span>
+          </div>
+
+          <div v-if="selectedFeature.properties.events.length" class="event-table-wrap">
+            <table class="event-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Title</th>
+                  <th>Open</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="event in selectedFeature.properties.events" :key="event.slug">
+                  <td>{{ formatEventDate(event.date) }}</td>
+                  <td>{{ event.title }}</td>
+                  <td>
+                    <button type="button" class="event-link" @click="openEvent(event)">View</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p v-else>No linked events for this point.</p>
+        </div>
       </section>
 
       <section v-else class="detail-card muted">
@@ -365,6 +460,46 @@ onBeforeUnmount(() => {
         <p>{{ loadError || 'Preparing map…' }}</p>
       </div>
     </main>
+
+    <aside v-if="activeEvent" class="event-panel" :style="eventPanelStyle">
+      <button
+        type="button"
+        class="event-panel-resizer"
+        aria-label="Resize event panel"
+        @pointerdown.prevent="startEventPanelResize"
+      />
+
+      <div class="event-panel-header">
+        <div>
+          <p class="eyebrow">Event</p>
+          <h2>{{ activeEvent.title }}</h2>
+          <p class="status-text">{{ formatEventDate(activeEvent.date) }}</p>
+        </div>
+        <div class="event-panel-actions">
+          <a
+            :href="activeEventUrl"
+            class="open-external-link"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open in new tab
+          </a>
+          <button type="button" class="close-panel-button" aria-label="Close event panel" @click="closeEventPanel">
+            <span aria-hidden="true">X</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="event-frame-wrap">
+        <iframe
+          :src="activeEventUrl"
+          :title="activeEvent.title"
+          class="event-frame"
+          loading="lazy"
+          referrerpolicy="strict-origin-when-cross-origin"
+        />
+      </div>
+    </aside>
   </div>
 </template>
 
@@ -373,6 +508,7 @@ onBeforeUnmount(() => {
   display: grid;
   min-height: 100vh;
   grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  position: relative;
 }
 
 .info-panel {
@@ -502,6 +638,171 @@ onBeforeUnmount(() => {
   gap: 0.8rem;
 }
 
+.event-section {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.event-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.event-section-header h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.event-section-header span {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 999px;
+  background: #24445c;
+  color: #fffaf0;
+  font-weight: 700;
+}
+
+.event-table-wrap {
+  overflow: auto;
+  border-radius: 14px;
+  border: 1px solid rgba(36, 68, 92, 0.12);
+}
+
+.event-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93rem;
+}
+
+.event-table th,
+.event-table td {
+  padding: 0.7rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.event-table thead {
+  background: rgba(36, 68, 92, 0.08);
+}
+
+.event-table tbody tr + tr {
+  border-top: 1px solid rgba(36, 68, 92, 0.08);
+}
+
+.event-link,
+.close-panel-button {
+  border: 1px solid rgba(36, 68, 92, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 250, 240, 0.96);
+  color: #24445c;
+  cursor: pointer;
+}
+
+.event-link {
+  padding: 0.45rem 0.8rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.event-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: rgba(249, 244, 234, 0.98);
+  border-left: 1px solid rgba(36, 68, 92, 0.14);
+  box-shadow: -18px 0 45px rgba(27, 36, 48, 0.14);
+  z-index: 5;
+}
+
+.event-panel-resizer {
+  position: absolute;
+  top: 0;
+  left: -8px;
+  width: 16px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+}
+
+.event-panel-resizer::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  width: 4px;
+  height: 56px;
+  border-radius: 999px;
+  background: rgba(36, 68, 92, 0.24);
+  transform: translateY(-50%);
+}
+
+.event-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.2rem;
+  border-bottom: 1px solid rgba(36, 68, 92, 0.1);
+}
+
+.event-panel-header h2 {
+  margin: 0;
+  font-size: clamp(1.2rem, 2vw, 1.6rem);
+}
+
+.event-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.open-external-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.4rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid rgba(36, 68, 92, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 250, 240, 0.96);
+  color: #24445c;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.close-panel-button {
+  display: inline-grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.event-frame-wrap {
+  min-height: 0;
+  padding: 0.9rem;
+}
+
+.event-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 18px;
+  background: #fff;
+}
+
 .detail-list {
   display: grid;
   gap: 0.8rem;
@@ -596,6 +897,19 @@ onBeforeUnmount(() => {
 
   .map-panel {
     min-height: 65vh;
+  }
+
+  .event-panel {
+    width: 100vw;
+  }
+
+  .event-panel-resizer {
+    display: none;
+  }
+
+  .event-panel-actions {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 </style>

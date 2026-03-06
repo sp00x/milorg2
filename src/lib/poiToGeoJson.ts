@@ -58,6 +58,7 @@ export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | nul
       description: portableTextToPlainText(record.description),
       districts: record.districts,
       eventCount: record.events.length,
+      events: record.events,
       eventTitles: record.events.map((event) => event.title),
       featureId,
       organizations: record.organizations,
