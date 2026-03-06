@@ -92,6 +92,11 @@ type MapHashState = {
   zoom: number;
 };
 
+type ViewState = {
+  eventSlug: string | null;
+  poiId: string | null;
+};
+
 async function loadDataset(): Promise<void> {
   const response = await fetch(`${import.meta.env.BASE_URL}data.json`);
   if (!response.ok) {
@@ -163,33 +168,70 @@ function parseMapHash(hash: string): MapHashState | null {
   };
 }
 
-function writeMapHash(): void {
-  if (!map.value) {
-    return;
+function parseViewState(search: string): ViewState {
+  const params = new URLSearchParams(search);
+  const poiId = params.get("poi")?.trim() || null;
+  const eventSlug = params.get("event")?.trim() || null;
+
+  return {
+    eventSlug,
+    poiId,
+  };
+}
+
+function getSelectedFeatureId(): string | null {
+  return selectedFeature.value?.properties.featureId ?? null;
+}
+
+function writeUrlState(): void {
+  const url = new URL(window.location.href);
+  const selectedFeatureId = getSelectedFeatureId();
+
+  if (selectedFeatureId) {
+    url.searchParams.set("poi", selectedFeatureId);
+  } else {
+    url.searchParams.delete("poi");
   }
 
-  const center = map.value.getCenter();
-  const zoom = map.value.getZoom();
-  const nextHash = `#${zoom.toFixed(2)}/${center.lat.toFixed(5)}/${center.lng.toFixed(5)}`;
+  if (activeEvent.value?.slug) {
+    url.searchParams.set("event", activeEvent.value.slug);
+  } else {
+    url.searchParams.delete("event");
+  }
 
-  if (window.location.hash !== nextHash) {
-    window.history.replaceState(null, "", nextHash);
+  if (map.value) {
+    const center = map.value.getCenter();
+    const zoom = map.value.getZoom();
+    url.hash = `#${zoom.toFixed(2)}/${center.lat.toFixed(5)}/${center.lng.toFixed(5)}`;
+  }
+
+  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+  if (nextUrl !== currentUrl) {
+    window.history.replaceState(null, "", nextUrl);
   }
 }
 
-function closeDetails(): void {
+function closeDetails(updateUrl = true): void {
   selectedFeature.value = null;
   activeEvent.value = null;
   popup.value?.remove();
   popup.value = null;
+
+  if (updateUrl) {
+    writeUrlState();
+  }
 }
 
 function openEvent(event: PoiEvent): void {
   activeEvent.value = event;
+  writeUrlState();
 }
 
 function closeEventPanel(): void {
   activeEvent.value = null;
+  writeUrlState();
 }
 
 function clampEventPanelWidth(nextWidth: number): number {
@@ -266,6 +308,8 @@ function openFeaturePopup(feature: PoiFeature): void {
     .setLngLat(toLngLat([lng, lat]))
     .setHTML(popupHtml)
     .addTo(currentMap);
+
+  writeUrlState();
 }
 
 function findFeatureById(id: string | number | undefined): PoiFeature | null {
@@ -282,6 +326,43 @@ function findFeatureById(id: string | number | undefined): PoiFeature | null {
       (feature) => feature.id === id || feature.properties.featureId === id,
     ) ?? null
   );
+}
+
+function findFeatureByEventSlug(eventSlug: string): PoiFeature | null {
+  return (
+    allFeatures.value.find((feature) =>
+      feature.properties.events.some((event) => event.slug === eventSlug),
+    ) ?? null
+  );
+}
+
+function applyViewState(): void {
+  const { poiId, eventSlug } = parseViewState(window.location.search);
+  const feature = poiId
+    ? findFeatureById(poiId)
+    : eventSlug
+      ? findFeatureByEventSlug(eventSlug)
+      : null;
+
+  if (!feature) {
+    return;
+  }
+
+  openFeaturePopup(feature);
+
+  const event = eventSlug
+    ? feature.properties.events.find((entry) => entry.slug === eventSlug) ?? null
+    : null;
+  if (event) {
+    activeEvent.value = event;
+  }
+
+  map.value?.easeTo({
+    center: toLngLat(feature.geometry.coordinates),
+    duration: 0,
+  });
+
+  writeUrlState();
 }
 
 function initializeMap(): void {
@@ -378,16 +459,17 @@ function initializeMap(): void {
     });
 
     queueVisibleFeatureUpdate();
-    writeMapHash();
+    applyViewState();
+    writeUrlState();
   });
 
   instance.on("moveend", () => {
     queueVisibleFeatureUpdate();
-    writeMapHash();
+    writeUrlState();
   });
   instance.on("zoomend", () => {
     queueVisibleFeatureUpdate();
-    writeMapHash();
+    writeUrlState();
   });
 
   instance.on("click", CLUSTERS_LAYER_ID, async (event) => {
@@ -497,7 +579,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("mouseup", stopEventPanelResize);
   stopEventPanelResize();
   cancelAnimationFrame(updateFrame);
-  closeDetails();
+  closeDetails(false);
   map.value?.remove();
   map.value = null;
 });
