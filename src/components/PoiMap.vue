@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import maplibregl from 'maplibre-gl'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import maplibregl from "maplibre-gl";
 
 import {
   asFeatureCollection,
@@ -8,365 +8,448 @@ import {
   filterFeaturesByBounds,
   getDatasetBounds,
   toLngLat,
-} from '../lib/poiToGeoJson'
-import type { PoiDataset, PoiEvent, PoiFeature, PoiFeatureCollection } from '../types/poi'
+} from "../lib/poiToGeoJson";
+import type {
+  PoiDataset,
+  PoiEvent,
+  PoiFeature,
+  PoiFeatureCollection,
+} from "../types/poi";
 
-const SOURCE_ID = 'pois'
-const CLUSTERS_LAYER_ID = 'poi-clusters'
-const CLUSTER_COUNT_LAYER_ID = 'poi-cluster-count'
-const POINTS_LAYER_ID = 'poi-points'
-const BASEMAP_STYLE = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
+const SOURCE_ID = "pois";
+const CLUSTERS_LAYER_ID = "poi-clusters";
+const CLUSTER_COUNT_LAYER_ID = "poi-cluster-count";
+const POINTS_LAYER_ID = "poi-points";
+const BASEMAP_STYLE =
+  "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
 
-const mapElement = ref<HTMLDivElement | null>(null)
-const map = shallowRef<maplibregl.Map | null>(null)
-const visibleCount = ref(0)
-const selectedFeature = ref<PoiFeature | null>(null)
-const popup = shallowRef<maplibregl.Popup | null>(null)
-const loading = ref(true)
-const loadError = ref('')
-const allFeatures = ref<PoiFeature[]>([])
-const activeEvent = ref<PoiEvent | null>(null)
-const eventPanelWidth = ref(50)
+const mapElement = ref<HTMLDivElement | null>(null);
+const map = shallowRef<maplibregl.Map | null>(null);
+const selectedFeature = ref<PoiFeature | null>(null);
+const popup = shallowRef<maplibregl.Popup | null>(null);
+const loading = ref(true);
+const loadError = ref("");
+const allFeatures = ref<PoiFeature[]>([]);
+const activeEvent = ref<PoiEvent | null>(null);
+const eventPanelWidth = ref(50);
 
-let isResizingEventPanel = false
+let isResizingEventPanel = false;
 
-let updateFrame = 0
+let updateFrame = 0;
 
-const totalCount = computed(() => allFeatures.value.length)
-const hiddenCount = computed(() => Math.max(totalCount.value - visibleCount.value, 0))
-const selectedDescription = computed(() => selectedFeature.value?.properties.description ?? 'No description available.')
+const selectedDescription = computed(
+  () =>
+    selectedFeature.value?.properties.description ??
+    "No description available.",
+);
 const activeEventUrl = computed(() => {
   if (!activeEvent.value) {
-    return ''
+    return "";
   }
 
-  return `https://norskmotstandsbevegelse.no/events/${activeEvent.value.slug}`
-})
+  return `https://norskmotstandsbevegelse.no/events/${activeEvent.value.slug}`;
+});
 const eventPanelStyle = computed(() => ({
   width: `min(${eventPanelWidth.value}vw, 960px)`,
-}))
+}));
+
+type MapHashState = {
+  center: [number, number];
+  zoom: number;
+};
 
 async function loadDataset(): Promise<void> {
-  const response = await fetch(`${import.meta.env.BASE_URL}data.json`)
+  const response = await fetch(`${import.meta.env.BASE_URL}data.json`);
   if (!response.ok) {
-    throw new Error(`Unable to load data.json (${response.status})`)
+    throw new Error(`Unable to load data.json (${response.status})`);
   }
 
-  const dataset = (await response.json()) as PoiDataset
-  allFeatures.value = datasetToFeatureCollection(dataset).features
+  const dataset = (await response.json()) as PoiDataset;
+  allFeatures.value = datasetToFeatureCollection(dataset).features;
 }
 
 function setVisibleFeatures(nextFeatures: PoiFeature[]): void {
-  visibleCount.value = nextFeatures.length
-
-  const source = map.value?.getSource(SOURCE_ID) as maplibregl.GeoJSONSource | undefined
+  const source = map.value?.getSource(SOURCE_ID) as
+    | maplibregl.GeoJSONSource
+    | undefined;
   if (!source) {
-    return
+    return;
   }
 
-  const collection: PoiFeatureCollection = asFeatureCollection(nextFeatures)
-  source.setData(collection)
+  const collection: PoiFeatureCollection = asFeatureCollection(nextFeatures);
+  source.setData(collection);
 }
 
 function updateVisibleFeatures(): void {
   if (!map.value) {
-    return
+    return;
   }
 
-  const currentBounds = map.value.getBounds()
-  const nextFeatures = filterFeaturesByBounds(allFeatures.value, currentBounds)
-  setVisibleFeatures(nextFeatures)
+  const currentBounds = map.value.getBounds();
+  const nextFeatures = filterFeaturesByBounds(allFeatures.value, currentBounds);
+  setVisibleFeatures(nextFeatures);
 }
 
 function queueVisibleFeatureUpdate(): void {
-  cancelAnimationFrame(updateFrame)
+  cancelAnimationFrame(updateFrame);
   updateFrame = requestAnimationFrame(() => {
-    updateVisibleFeatures()
-  })
+    updateVisibleFeatures();
+  });
 }
 
-function resetView(): void {
-  if (!allFeatures.value.length) {
-    return
+function parseMapHash(hash: string): MapHashState | null {
+  const normalizedHash = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!normalizedHash) {
+    return null;
   }
 
-  map.value?.fitBounds(getDatasetBounds(allFeatures.value), {
-    padding: 56,
-    duration: 800,
-  })
+  const [zoomText = "", latText = "", lngText = ""] = normalizedHash.split("/");
+  const zoom = Number.parseFloat(zoomText);
+  const lat = Number.parseFloat(latText);
+  const lng = Number.parseFloat(lngText);
+
+  if (
+    !Number.isFinite(zoom) ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng)
+  ) {
+    return null;
+  }
+
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return null;
+  }
+
+  return {
+    center: [lng, lat],
+    zoom,
+  };
+}
+
+function writeMapHash(): void {
+  if (!map.value) {
+    return;
+  }
+
+  const center = map.value.getCenter();
+  const zoom = map.value.getZoom();
+  const nextHash = `#${zoom.toFixed(2)}/${center.lat.toFixed(5)}/${center.lng.toFixed(5)}`;
+
+  if (window.location.hash !== nextHash) {
+    window.history.replaceState(null, "", nextHash);
+  }
 }
 
 function closeDetails(): void {
-  selectedFeature.value = null
-  activeEvent.value = null
-  popup.value?.remove()
-  popup.value = null
+  selectedFeature.value = null;
+  activeEvent.value = null;
+  popup.value?.remove();
+  popup.value = null;
 }
 
 function openEvent(event: PoiEvent): void {
-  activeEvent.value = event
+  activeEvent.value = event;
 }
 
 function closeEventPanel(): void {
-  activeEvent.value = null
+  activeEvent.value = null;
 }
 
 function clampEventPanelWidth(nextWidth: number): number {
-  return Math.min(Math.max(nextWidth, 32), 90)
+  return Math.min(Math.max(nextWidth, 32), 90);
 }
 
 function startEventPanelResize(): void {
-  isResizingEventPanel = true
-  document.body.style.cursor = 'col-resize'
-  document.body.style.userSelect = 'none'
+  isResizingEventPanel = true;
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
 }
 
 function stopEventPanelResize(): void {
-  isResizingEventPanel = false
-  document.body.style.cursor = ''
-  document.body.style.userSelect = ''
+  isResizingEventPanel = false;
+  document.body.style.cursor = "";
+  document.body.style.userSelect = "";
 }
 
 function handlePointerMove(event: PointerEvent): void {
   if (!isResizingEventPanel) {
-    return
+    return;
   }
 
-  const nextWidth = ((window.innerWidth - event.clientX) / window.innerWidth) * 100
-  eventPanelWidth.value = clampEventPanelWidth(nextWidth)
+  const nextWidth =
+    ((window.innerWidth - event.clientX) / window.innerWidth) * 100;
+  eventPanelWidth.value = clampEventPanelWidth(nextWidth);
 }
 
 function formatEventDate(date: string): string {
-  const parsed = new Date(date)
+  const parsed = new Date(date);
   if (Number.isNaN(parsed.getTime())) {
-    return date
+    return date;
   }
 
-  return new Intl.DateTimeFormat('nb-NO', {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-  }).format(parsed)
+  return new Intl.DateTimeFormat("nb-NO", {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+  }).format(parsed);
 }
 
 function formatList(values: string[]): string {
-  return values.length ? values.join(', ') : 'None'
+  return values.length ? values.join(", ") : "None";
 }
 
 function openFeaturePopup(feature: PoiFeature): void {
-  const currentMap = map.value
+  const currentMap = map.value;
   if (!currentMap) {
-    return
+    return;
   }
 
-  selectedFeature.value = feature
-  activeEvent.value = null
-  popup.value?.remove()
-  popup.value = null
+  selectedFeature.value = feature;
+  activeEvent.value = null;
+  popup.value?.remove();
+  popup.value = null;
 
-  const [lng, lat] = feature.geometry.coordinates
+  const [lng, lat] = feature.geometry.coordinates;
   const popupHtml = [
     `<section class="popup-card">`,
     `<p class="popup-kicker">${feature.properties.slug}</p>`,
     `<h3>${feature.properties.title}</h3>`,
-    `<p>${feature.properties.description || 'No description available.'}</p>`,
+    `<p>${feature.properties.description || "No description available."}</p>`,
     `<p><strong>Districts:</strong> ${formatList(feature.properties.districts)}</p>`,
     `<p><strong>Organizations:</strong> ${formatList(feature.properties.organizations)}</p>`,
     `</section>`,
-  ].join('')
+  ].join("");
 
   popup.value = new maplibregl.Popup({
     closeButton: false,
     closeOnMove: false,
-    maxWidth: '320px',
+    maxWidth: "320px",
     offset: 16,
   })
     .setLngLat(toLngLat([lng, lat]))
     .setHTML(popupHtml)
-    .addTo(currentMap)
+    .addTo(currentMap);
 }
 
 function findFeatureById(id: string | number | undefined): PoiFeature | null {
-  if (typeof id === 'number') {
-    return allFeatures.value[id] ?? null
+  if (typeof id === "number") {
+    return allFeatures.value[id] ?? null;
   }
 
-  if (typeof id !== 'string') {
-    return null
+  if (typeof id !== "string") {
+    return null;
   }
 
-  return allFeatures.value.find((feature) => feature.id === id || feature.properties.featureId === id) ?? null
+  return (
+    allFeatures.value.find(
+      (feature) => feature.id === id || feature.properties.featureId === id,
+    ) ?? null
+  );
 }
 
 function initializeMap(): void {
   if (!mapElement.value || !allFeatures.value.length) {
-    return
+    return;
   }
 
-  const datasetBounds = getDatasetBounds(allFeatures.value)
+  const datasetBounds = getDatasetBounds(allFeatures.value);
+  const hashState = parseMapHash(window.location.hash);
 
   const instance = new maplibregl.Map({
     container: mapElement.value,
     style: BASEMAP_STYLE,
-    bounds: datasetBounds,
-    fitBoundsOptions: {
-      padding: 56,
-      maxZoom: 8,
-    },
-  })
+    ...(hashState
+      ? {
+          center: toLngLat(hashState.center),
+          zoom: hashState.zoom,
+        }
+      : {
+          bounds: datasetBounds,
+          fitBoundsOptions: {
+            padding: 56,
+            maxZoom: 8,
+          },
+        }),
+  });
 
-  instance.addControl(new maplibregl.NavigationControl(), 'top-right')
-  instance.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: 'metric' }), 'bottom-right')
+  instance.addControl(new maplibregl.NavigationControl(), "top-right");
+  instance.addControl(
+    new maplibregl.ScaleControl({ maxWidth: 120, unit: "metric" }),
+    "bottom-right",
+  );
 
-  instance.on('load', () => {
+  instance.on("load", () => {
     instance.addSource(SOURCE_ID, {
-      type: 'geojson',
+      type: "geojson",
       data: asFeatureCollection([]),
       cluster: true,
       clusterRadius: 42,
       clusterMaxZoom: 11,
-    })
+    });
 
     instance.addLayer({
       id: CLUSTERS_LAYER_ID,
-      type: 'circle',
+      type: "circle",
       source: SOURCE_ID,
-      filter: ['has', 'point_count'],
+      filter: ["has", "point_count"],
       paint: {
-        'circle-color': '#24445c',
-        'circle-radius': ['step', ['get', 'point_count'], 17, 10, 21, 25, 27],
-        'circle-stroke-color': '#f7f2e8',
-        'circle-stroke-width': 2,
-        'circle-opacity': 0.9,
+        "circle-color": "#24445c",
+        "circle-radius": ["step", ["get", "point_count"], 17, 10, 21, 25, 27],
+        "circle-stroke-color": "#f7f2e8",
+        "circle-stroke-width": 2,
+        "circle-opacity": 0.9,
       },
-    })
+    });
 
     instance.addLayer({
       id: CLUSTER_COUNT_LAYER_ID,
-      type: 'symbol',
+      type: "symbol",
       source: SOURCE_ID,
-      filter: ['has', 'point_count'],
+      filter: ["has", "point_count"],
       layout: {
-        'text-field': ['get', 'point_count_abbreviated'],
-        'text-size': 12,
-        'text-font': ['Arial Unicode MS Bold'],
+        "text-field": ["get", "point_count_abbreviated"],
+        "text-size": 12,
+        "text-font": ["Arial Unicode MS Bold"],
       },
       paint: {
-        'text-color': '#fffdf7',
+        "text-color": "#fffdf7",
       },
-    })
+    });
 
     instance.addLayer({
       id: POINTS_LAYER_ID,
-      type: 'circle',
+      type: "circle",
       source: SOURCE_ID,
-      filter: ['!', ['has', 'point_count']],
+      filter: ["!", ["has", "point_count"]],
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 4.5, 8, 8.5, 12, 11],
-        'circle-color': ['coalesce', ['get', 'color'], '#355c7d'],
-        'circle-stroke-color': '#fffaf0',
-        'circle-stroke-width': 1.5,
-        'circle-opacity': 0.9,
+        "circle-radius": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          3,
+          4.5,
+          8,
+          8.5,
+          12,
+          11,
+        ],
+        "circle-color": ["coalesce", ["get", "color"], "#355c7d"],
+        "circle-stroke-color": "#fffaf0",
+        "circle-stroke-width": 1.5,
+        "circle-opacity": 0.9,
       },
-    })
+    });
 
-    queueVisibleFeatureUpdate()
-  })
+    queueVisibleFeatureUpdate();
+    writeMapHash();
+  });
 
-  instance.on('moveend', queueVisibleFeatureUpdate)
-  instance.on('zoomend', queueVisibleFeatureUpdate)
+  instance.on("moveend", () => {
+    queueVisibleFeatureUpdate();
+    writeMapHash();
+  });
+  instance.on("zoomend", () => {
+    queueVisibleFeatureUpdate();
+    writeMapHash();
+  });
 
-  instance.on('click', CLUSTERS_LAYER_ID, async (event) => {
-    const clusterFeature = event.features?.[0]
-    if (!clusterFeature || clusterFeature.geometry.type !== 'Point') {
-      return
+  instance.on("click", CLUSTERS_LAYER_ID, async (event) => {
+    const clusterFeature = event.features?.[0];
+    if (!clusterFeature || clusterFeature.geometry.type !== "Point") {
+      return;
     }
 
-    const clusterId = clusterFeature?.properties?.cluster_id
-    if (typeof clusterId !== 'number') {
-      return
+    const clusterId = clusterFeature?.properties?.cluster_id;
+    if (typeof clusterId !== "number") {
+      return;
     }
 
-    const source = instance.getSource(SOURCE_ID) as maplibregl.GeoJSONSource | undefined
+    const source = instance.getSource(SOURCE_ID) as
+      | maplibregl.GeoJSONSource
+      | undefined;
     if (!source) {
-      return
+      return;
     }
 
-    const expansionZoom = await source.getClusterExpansionZoom(clusterId)
-    const [lng, lat] = clusterFeature.geometry.coordinates
-    if (typeof lng !== 'number' || typeof lat !== 'number') {
-      return
+    const expansionZoom = await source.getClusterExpansionZoom(clusterId);
+    const [lng, lat] = clusterFeature.geometry.coordinates;
+    if (typeof lng !== "number" || typeof lat !== "number") {
+      return;
     }
 
     instance.easeTo({
       center: toLngLat([lng, lat]),
       zoom: expansionZoom,
       duration: 500,
-    })
-  })
+    });
+  });
 
-  instance.on('click', POINTS_LAYER_ID, (event) => {
-    const clickedFeature = event.features?.[0]
-    const featureId = clickedFeature?.properties?.featureId ?? clickedFeature?.id
-    const feature = findFeatureById(featureId)
+  instance.on("click", POINTS_LAYER_ID, (event) => {
+    const clickedFeature = event.features?.[0];
+    const featureId =
+      clickedFeature?.properties?.featureId ?? clickedFeature?.id;
+    const feature = findFeatureById(featureId);
     if (!feature) {
-      return
+      return;
     }
 
-    openFeaturePopup(feature)
-  })
+    openFeaturePopup(feature);
+  });
 
-  instance.on('mouseenter', CLUSTERS_LAYER_ID, () => {
-    instance.getCanvas().style.cursor = 'pointer'
-  })
-  instance.on('mouseleave', CLUSTERS_LAYER_ID, () => {
-    instance.getCanvas().style.cursor = ''
-  })
-  instance.on('mouseenter', POINTS_LAYER_ID, () => {
-    instance.getCanvas().style.cursor = 'pointer'
-  })
-  instance.on('mouseleave', POINTS_LAYER_ID, () => {
-    instance.getCanvas().style.cursor = ''
-  })
+  instance.on("mouseenter", CLUSTERS_LAYER_ID, () => {
+    instance.getCanvas().style.cursor = "pointer";
+  });
+  instance.on("mouseleave", CLUSTERS_LAYER_ID, () => {
+    instance.getCanvas().style.cursor = "";
+  });
+  instance.on("mouseenter", POINTS_LAYER_ID, () => {
+    instance.getCanvas().style.cursor = "pointer";
+  });
+  instance.on("mouseleave", POINTS_LAYER_ID, () => {
+    instance.getCanvas().style.cursor = "";
+  });
 
-  instance.on('click', (event) => {
+  instance.on("click", (event) => {
     const features = instance.queryRenderedFeatures(event.point, {
       layers: [CLUSTERS_LAYER_ID, POINTS_LAYER_ID],
-    })
+    });
 
     if (!features.length) {
-      closeDetails()
+      closeDetails();
     }
-  })
+  });
 
-  map.value = instance
+  map.value = instance;
 }
 
 onMounted(() => {
-  window.addEventListener('pointermove', handlePointerMove)
-  window.addEventListener('pointerup', stopEventPanelResize)
+  window.addEventListener("pointermove", handlePointerMove);
+  window.addEventListener("pointerup", stopEventPanelResize);
 
   void (async () => {
     try {
-      await loadDataset()
-      initializeMap()
+      await loadDataset();
+      initializeMap();
     } catch (error) {
-      loadError.value = error instanceof Error ? error.message : 'Unable to load the point dataset.'
+      loadError.value =
+        error instanceof Error
+          ? error.message
+          : "Unable to load the point dataset.";
     } finally {
-      loading.value = false
+      loading.value = false;
     }
-  })()
-})
+  })();
+});
 
 onBeforeUnmount(() => {
-  window.removeEventListener('pointermove', handlePointerMove)
-  window.removeEventListener('pointerup', stopEventPanelResize)
-  stopEventPanelResize()
-  cancelAnimationFrame(updateFrame)
-  closeDetails()
-  map.value?.remove()
-  map.value = null
-})
+  window.removeEventListener("pointermove", handlePointerMove);
+  window.removeEventListener("pointerup", stopEventPanelResize);
+  stopEventPanelResize();
+  cancelAnimationFrame(updateFrame);
+  closeDetails();
+  map.value?.remove();
+  map.value = null;
+});
 </script>
 
 <template>
@@ -374,32 +457,14 @@ onBeforeUnmount(() => {
     <aside class="info-panel">
       <div class="panel-copy">
         <p class="eyebrow">Milorg Atlas</p>
-        <h1>Map the dataset without drawing the whole world at once.</h1>
+        <h1>Milorg2</h1>
         <p class="lede">
-          The map renders POIs from <code>data.json</code> through a single GeoJSON source and only feeds MapLibre the features inside the current viewport.
+          An attempt at an easier way of exploring the dataset.
         </p>
         <p v-if="loading" class="status-text">Loading dataset...</p>
-        <p v-else-if="loadError" class="status-text error-text">{{ loadError }}</p>
-      </div>
-
-      <dl class="stats-grid">
-        <div>
-          <dt>Total valid points</dt>
-          <dd>{{ totalCount }}</dd>
-        </div>
-        <div>
-          <dt>Currently rendered</dt>
-          <dd>{{ visibleCount }}</dd>
-        </div>
-        <div>
-          <dt>Kept off-map</dt>
-          <dd>{{ hiddenCount }}</dd>
-        </div>
-      </dl>
-
-      <div class="panel-actions">
-        <button type="button" :disabled="loading || !!loadError" @click="resetView">Reset extent</button>
-        <button v-if="selectedFeature" type="button" class="ghost-button" @click="closeDetails">Clear selection</button>
+        <p v-else-if="loadError" class="status-text error-text">
+          {{ loadError }}
+        </p>
       </div>
 
       <section v-if="selectedFeature" class="detail-card">
@@ -409,11 +474,17 @@ onBeforeUnmount(() => {
         <dl class="detail-list">
           <div>
             <dt>Districts</dt>
-            <dd>{{ selectedFeature.properties.districts.join(', ') || 'None' }}</dd>
+            <dd>
+              {{ selectedFeature.properties.districts.join(", ") || "None" }}
+            </dd>
           </div>
           <div>
             <dt>Organizations</dt>
-            <dd>{{ selectedFeature.properties.organizations.join(', ') || 'None' }}</dd>
+            <dd>
+              {{
+                selectedFeature.properties.organizations.join(", ") || "None"
+              }}
+            </dd>
           </div>
         </dl>
 
@@ -423,7 +494,10 @@ onBeforeUnmount(() => {
             <span>{{ selectedFeature.properties.eventCount }}</span>
           </div>
 
-          <div v-if="selectedFeature.properties.events.length" class="event-table-wrap">
+          <div
+            v-if="selectedFeature.properties.events.length"
+            class="event-table-wrap"
+          >
             <table class="event-table">
               <thead>
                 <tr>
@@ -433,11 +507,20 @@ onBeforeUnmount(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="event in selectedFeature.properties.events" :key="event.slug">
+                <tr
+                  v-for="event in selectedFeature.properties.events"
+                  :key="event.slug"
+                >
                   <td>{{ formatEventDate(event.date) }}</td>
                   <td>{{ event.title }}</td>
                   <td>
-                    <button type="button" class="event-link" @click="openEvent(event)">View</button>
+                    <button
+                      type="button"
+                      class="event-link"
+                      @click="openEvent(event)"
+                    >
+                      View
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -450,14 +533,17 @@ onBeforeUnmount(() => {
 
       <section v-else class="detail-card muted">
         <h2>Inspect a point</h2>
-        <p>Click a single POI or zoom into a cluster to see its title, districts, organizations, and event list.</p>
+        <p>
+          Click a single POI or zoom into a cluster to see its title, districts,
+          organizations, and event list.
+        </p>
       </section>
     </aside>
 
     <main class="map-panel">
       <div ref="mapElement" class="map-canvas" />
       <div v-if="loading || loadError" class="map-overlay">
-        <p>{{ loadError || 'Preparing map…' }}</p>
+        <p>{{ loadError || "Preparing map…" }}</p>
       </div>
     </main>
 
@@ -484,7 +570,12 @@ onBeforeUnmount(() => {
           >
             Open in new tab
           </a>
-          <button type="button" class="close-panel-button" aria-label="Close event panel" @click="closeEventPanel">
+          <button
+            type="button"
+            class="close-panel-button"
+            aria-label="Close event panel"
+            @click="closeEventPanel"
+          >
             <span aria-hidden="true">X</span>
           </button>
         </div>
@@ -506,9 +597,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .layout-shell {
   display: grid;
-  min-height: 100vh;
+  height: 100vh;
   grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
   position: relative;
+  overflow: hidden;
 }
 
 .info-panel {
@@ -516,10 +608,16 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 1.25rem;
   padding: 1.5rem;
-  background: linear-gradient(180deg, rgba(250, 245, 236, 0.94), rgba(239, 231, 214, 0.94));
+  background: linear-gradient(
+    180deg,
+    rgba(250, 245, 236, 0.94),
+    rgba(239, 231, 214, 0.94)
+  );
   border-right: 1px solid rgba(36, 68, 92, 0.14);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.45);
   z-index: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .panel-copy h1,
@@ -555,20 +653,10 @@ onBeforeUnmount(() => {
   color: #8a2f2f;
 }
 
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin: 0;
-}
-
-.stats-grid div,
-.detail-card,
-.panel-actions button {
+.detail-card {
   border-radius: 18px;
 }
 
-.stats-grid div,
 .detail-card {
   padding: 0.95rem 1rem;
   background: rgba(255, 252, 246, 0.72);
@@ -576,7 +664,6 @@ onBeforeUnmount(() => {
   box-shadow: 0 12px 30px rgba(92, 77, 59, 0.08);
 }
 
-.stats-grid dt,
 .detail-list dt {
   margin: 0;
   color: #7b5b3d;
@@ -586,51 +673,9 @@ onBeforeUnmount(() => {
   text-transform: uppercase;
 }
 
-.stats-grid dd,
 .detail-list dd {
   margin: 0.35rem 0 0;
   color: #12202d;
-}
-
-.stats-grid dd {
-  font-size: 1.5rem;
-  font-weight: 700;
-}
-
-.panel-actions {
-  display: flex;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
-.panel-actions button {
-  border: 1px solid rgba(36, 68, 92, 0.16);
-  padding: 0.72rem 1rem;
-  background: #24445c;
-  color: #fffaf0;
-  cursor: pointer;
-  transition:
-    transform 180ms ease,
-    box-shadow 180ms ease,
-    background 180ms ease;
-  box-shadow: 0 10px 22px rgba(36, 68, 92, 0.16);
-}
-
-.panel-actions button:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 14px 26px rgba(36, 68, 92, 0.2);
-}
-
-.panel-actions button:disabled {
-  cursor: wait;
-  transform: none;
-  opacity: 0.6;
-  box-shadow: 0 10px 22px rgba(36, 68, 92, 0.08);
-}
-
-.panel-actions .ghost-button {
-  background: rgba(255, 250, 240, 0.88);
-  color: #24445c;
 }
 
 .detail-card {
@@ -735,7 +780,7 @@ onBeforeUnmount(() => {
 }
 
 .event-panel-resizer::before {
-  content: '';
+  content: "";
   position: absolute;
   top: 50%;
   left: 6px;
@@ -820,7 +865,7 @@ onBeforeUnmount(() => {
 
 .map-panel {
   position: relative;
-  min-height: 60vh;
+  min-height: 0;
 }
 
 .map-canvas {
@@ -882,17 +927,17 @@ onBeforeUnmount(() => {
 
 @media (max-width: 900px) {
   .layout-shell {
+    height: auto;
+    min-height: 100vh;
     grid-template-columns: 1fr;
     grid-template-rows: auto minmax(55vh, 1fr);
+    overflow: visible;
   }
 
   .info-panel {
     border-right: 0;
     border-bottom: 1px solid rgba(36, 68, 92, 0.14);
-  }
-
-  .stats-grid {
-    grid-template-columns: 1fr;
+    overflow-y: visible;
   }
 
   .map-panel {
