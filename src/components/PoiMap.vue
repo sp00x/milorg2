@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -63,7 +64,6 @@ type BasemapStyleId = "monochrome" | "color" | "satellite";
 type BasemapStyleDefinition = {
   id: BasemapStyleId;
   label: string;
-  buttonLabel: string;
   style: string | maplibregl.StyleSpecification;
 };
 
@@ -71,19 +71,16 @@ const BASEMAP_STYLES: BasemapStyleDefinition[] = [
   {
     id: "monochrome",
     label: "Monochrome",
-    buttonLabel: "Mono",
     style: MONOCHROME_BASEMAP_STYLE,
   },
   {
     id: "color",
     label: "Color",
-    buttonLabel: "Color",
     style: COLOR_BASEMAP_STYLE,
   },
   {
     id: "satellite",
     label: "Satellite",
-    buttonLabel: "Sat",
     style: SATELLITE_BASEMAP_STYLE,
   },
 ];
@@ -107,9 +104,14 @@ const placeSearchResults = ref<NominatimSearchResult[]>([]);
 const placeSearchError = ref("");
 const isSearchingPlaces = ref(false);
 const activeBasemapStyleId = ref<BasemapStyleId>(getStoredBasemapStyleId());
+const isPlaceSearchOpen = ref(true);
+const isStyleMenuOpen = ref(false);
+const placeSearchInput = ref<HTMLInputElement | null>(null);
 
 let placeSearchController: AbortController | null = null;
-let styleControlButton: HTMLButtonElement | null = null;
+let styleMenuButton: HTMLButtonElement | null = null;
+let styleMenuPanel: HTMLDivElement | null = null;
+let searchToggleButton: HTMLButtonElement | null = null;
 
 let updateFrame = 0;
 
@@ -203,43 +205,67 @@ function setStoredBasemapStyleId(styleId: BasemapStyleId): void {
   window.localStorage.setItem(BASEMAP_STYLE_STORAGE_KEY, styleId);
 }
 
-function getNextBasemapStyleId(currentStyleId: BasemapStyleId): BasemapStyleId {
-  const currentIndex = BASEMAP_STYLES.findIndex(
-    (style) => style.id === currentStyleId,
-  );
-  const nextIndex = (currentIndex + 1) % BASEMAP_STYLES.length;
-
-  return BASEMAP_STYLES[nextIndex]?.id ?? DEFAULT_BASEMAP_STYLE;
+function closeStyleMenu(): void {
+  isStyleMenuOpen.value = false;
 }
 
-function syncStyleControlButton(): void {
-  if (!styleControlButton) {
+function syncStyleMenuControl(): void {
+  if (!styleMenuButton || !styleMenuPanel) {
     return;
   }
 
   const currentStyle = activeBasemapStyle.value;
-  const nextStyleId = getNextBasemapStyleId(currentStyle.id);
-  const nextStyle = getBasemapStyleDefinition(nextStyleId);
-  const label = styleControlButton.querySelector(
-    ".map-style-cycle-label",
+  styleMenuButton.dataset.style = currentStyle.id;
+  styleMenuButton.dataset.open = isStyleMenuOpen.value ? "true" : "false";
+  styleMenuButton.setAttribute(
+    "aria-label",
+    `Choose basemap. Current: ${currentStyle.label}.`,
+  );
+  styleMenuButton.setAttribute(
+    "aria-expanded",
+    isStyleMenuOpen.value ? "true" : "false",
+  );
+  styleMenuButton.title = `Basemap: ${currentStyle.label}`;
+  styleMenuPanel.hidden = !isStyleMenuOpen.value;
+
+  const optionButtons = styleMenuPanel.querySelectorAll<HTMLButtonElement>(
+    ".map-style-option",
   );
 
-  if (label) {
-    label.textContent = currentStyle.buttonLabel;
+  optionButtons.forEach((button) => {
+    const isActive = button.dataset.style === currentStyle.id;
+
+    button.dataset.active = isActive ? "true" : "false";
+    button.setAttribute("aria-pressed", isActive ? "true" : "false");
+  });
+}
+
+function syncSearchToggleButton(): void {
+  if (!searchToggleButton) {
+    return;
   }
 
-  styleControlButton.dataset.style = currentStyle.id;
-  styleControlButton.setAttribute(
+  searchToggleButton.dataset.open = isPlaceSearchOpen.value ? "true" : "false";
+  searchToggleButton.setAttribute(
     "aria-label",
-    `Switch basemap. Current: ${currentStyle.label}. Next: ${nextStyle.label}.`,
+    isPlaceSearchOpen.value
+      ? "Hide place search"
+      : "Show place search",
   );
-  styleControlButton.title = `${currentStyle.label} basemap active. Click to switch to ${nextStyle.label}.`;
+  searchToggleButton.setAttribute(
+    "aria-pressed",
+    isPlaceSearchOpen.value ? "true" : "false",
+  );
+  searchToggleButton.title = isPlaceSearchOpen.value
+    ? "Hide place search"
+    : "Show place search";
 }
 
 function setBasemapStyle(styleId: BasemapStyleId): void {
   activeBasemapStyleId.value = styleId;
   setStoredBasemapStyleId(styleId);
-  syncStyleControlButton();
+  closeStyleMenu();
+  syncStyleMenuControl();
 
   if (!map.value) {
     return;
@@ -248,8 +274,13 @@ function setBasemapStyle(styleId: BasemapStyleId): void {
   map.value.setStyle(activeBasemapStyle.value.style);
 }
 
-function cycleBasemapStyle(): void {
-  setBasemapStyle(getNextBasemapStyleId(activeBasemapStyleId.value));
+function toggleStyleMenu(): void {
+  isStyleMenuOpen.value = !isStyleMenuOpen.value;
+  syncStyleMenuControl();
+}
+
+function togglePlaceSearchPanel(): void {
+  isPlaceSearchOpen.value = !isPlaceSearchOpen.value;
 }
 
 async function loadDataset(): Promise<void> {
@@ -787,36 +818,113 @@ function initializeMap(): void {
 
   class MapStyleControl implements maplibregl.IControl {
     private container: HTMLDivElement | null = null;
+    private removeDocumentListener: (() => void) | null = null;
+
+    onAdd(): HTMLElement {
+      const root = document.createElement("div");
+      const trigger = document.createElement("button");
+      const icon = document.createElement("span");
+      const panel = document.createElement("div");
+
+      root.className =
+        "maplibregl-ctrl maplibregl-ctrl-group map-style-menu-control";
+      root.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          closeStyleMenu();
+          syncStyleMenuControl();
+          trigger.focus();
+        }
+      });
+
+      trigger.type = "button";
+      trigger.className = "map-tool-button map-style-trigger";
+      trigger.setAttribute("aria-haspopup", "true");
+      trigger.addEventListener("click", () => {
+        toggleStyleMenu();
+      });
+
+      icon.className = "map-tool-icon";
+      icon.innerHTML =
+        '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M2.5 5.25 7 3l6 2.25L17.5 3v11.75L13 17l-6-2.25L2.5 17V5.25Zm1.5.93v8.59L6.25 13.7V5.07L4 6.18Zm3.75-1.11v8.63l4.5 1.69V6.76l-4.5-1.69Zm6 .01v8.61L16 12.58V3.98l-2.25 1.1Z" fill="currentColor"/></svg>';
+
+      panel.className = "map-style-menu-panel";
+      panel.hidden = true;
+
+      BASEMAP_STYLES.forEach((style) => {
+        const option = document.createElement("button");
+
+        option.type = "button";
+        option.className = "map-style-option";
+        option.dataset.style = style.id;
+        option.textContent = style.label;
+        option.addEventListener("click", () => {
+          setBasemapStyle(style.id);
+        });
+        panel.append(option);
+      });
+
+      trigger.append(icon);
+      root.append(trigger, panel);
+
+      const handleDocumentPointerDown = (event: PointerEvent) => {
+        if (!root.contains(event.target as Node)) {
+          closeStyleMenu();
+          syncStyleMenuControl();
+        }
+      };
+
+      document.addEventListener("pointerdown", handleDocumentPointerDown);
+      this.removeDocumentListener = () => {
+        document.removeEventListener("pointerdown", handleDocumentPointerDown);
+      };
+
+      this.container = root;
+      styleMenuButton = trigger;
+      styleMenuPanel = panel;
+      syncStyleMenuControl();
+
+      return root;
+    }
+
+    onRemove(): void {
+      this.removeDocumentListener?.();
+      styleMenuButton = null;
+      styleMenuPanel = null;
+      this.container?.remove();
+      this.container = null;
+    }
+  }
+
+  class SearchToggleControl implements maplibregl.IControl {
+    private container: HTMLDivElement | null = null;
 
     onAdd(): HTMLElement {
       const container = document.createElement("div");
       const button = document.createElement("button");
       const icon = document.createElement("span");
-      const label = document.createElement("span");
 
       container.className = "maplibregl-ctrl maplibregl-ctrl-group";
       button.type = "button";
-      button.className = "map-style-cycle";
-      button.addEventListener("click", cycleBasemapStyle);
+      button.className = "map-tool-button map-search-toggle";
+      button.addEventListener("click", togglePlaceSearchPanel);
 
-      icon.className = "map-style-cycle-icon";
+      icon.className = "map-tool-icon";
       icon.innerHTML =
-        '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M2.5 5.25 7 3l6 2.25L17.5 3v11.75L13 17l-6-2.25L2.5 17V5.25Zm1.5.93v8.59L6.25 13.7V5.07L4 6.18Zm3.75-1.11v8.63l4.5 1.69V6.76l-4.5-1.69Zm6 .01v8.61L16 12.58V3.98l-2.25 1.1Z" fill="currentColor"/></svg>';
-      label.className = "map-style-cycle-label";
+        '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M8.5 3.5a5 5 0 1 1 0 10 5 5 0 0 1 0-10Zm0 1.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm4.95 8.89 3.03 3.02-1.06 1.06-3.02-3.03 1.05-1.05Z" fill="currentColor"/></svg>';
 
-      button.append(icon, label);
+      button.append(icon);
       container.append(button);
 
       this.container = container;
-      styleControlButton = button;
-      syncStyleControlButton();
+      searchToggleButton = button;
+      syncSearchToggleButton();
 
       return container;
     }
 
     onRemove(): void {
-      styleControlButton?.removeEventListener("click", cycleBasemapStyle);
-      styleControlButton = null;
+      searchToggleButton?.removeEventListener("click", togglePlaceSearchPanel);
+      searchToggleButton = null;
       this.container?.remove();
       this.container = null;
     }
@@ -824,6 +932,7 @@ function initializeMap(): void {
 
   instance.addControl(new maplibregl.NavigationControl(), "top-right");
   instance.addControl(new MapStyleControl(), "top-right");
+  instance.addControl(new SearchToggleControl(), "top-right");
   instance.addControl(
     new maplibregl.ScaleControl({ maxWidth: 120, unit: "metric" }),
     "bottom-right",
@@ -955,11 +1064,31 @@ watch([selectedOrganization, selectedDistrict], () => {
   writeUrlState();
 });
 
+watch(isPlaceSearchOpen, (nextIsOpen) => {
+  syncSearchToggleButton();
+
+  if (nextIsOpen) {
+    void nextTick(() => {
+      placeSearchInput.value?.focus();
+    });
+  }
+});
+
+watch(activeBasemapStyleId, () => {
+  syncStyleMenuControl();
+});
+
+watch(isStyleMenuOpen, () => {
+  syncStyleMenuControl();
+});
+
 onBeforeUnmount(() => {
   cancelAnimationFrame(updateFrame);
   placeSearchController?.abort();
   closeDetails(false);
-  styleControlButton = null;
+  styleMenuButton = null;
+  styleMenuPanel = null;
+  searchToggleButton = null;
   map.value?.remove();
   map.value = null;
 });
@@ -1082,12 +1211,13 @@ onBeforeUnmount(() => {
 
     <main class="map-panel">
       <div ref="mapElement" class="map-canvas" />
-      <section class="map-search-panel">
+      <section v-show="isPlaceSearchOpen" class="map-search-panel">
         <form class="map-search-form" @submit.prevent="searchPlaces">
           <label class="map-search-field">
             <span>Search place names</span>
             <div class="map-search-input-row">
               <input
+                ref="placeSearchInput"
                 v-model="placeSearchQuery"
                 type="search"
                 name="place-search"
@@ -1743,35 +1873,85 @@ onBeforeUnmount(() => {
   border-top-color: rgba(255, 252, 246, 0.98);
 }
 
-:global(.map-style-cycle) {
+:global(.map-style-menu-control) {
+  position: relative;
+}
+
+:global(.map-tool-button) {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.45rem;
-  min-width: 4.5rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
   padding: 0 0.6rem;
+  border: 0;
+  background: #fff;
   color: #24445c;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  cursor: pointer;
 }
 
-:global(.map-style-cycle-icon) {
+:global(.map-tool-button[data-open="true"]) {
+  background: #e7efe4;
+  color: #173626;
+}
+
+:global(.map-tool-icon) {
   display: inline-flex;
   width: 1rem;
   height: 1rem;
 }
 
-:global(.map-style-cycle-icon svg) {
+:global(.map-tool-icon svg) {
   width: 100%;
   height: 100%;
 }
 
-:global(.map-style-cycle-label) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 2rem;
+:global(.map-style-trigger) {
+  width: 2.25rem;
+  min-width: 2.25rem;
+  padding: 0;
+}
+
+:global(.map-style-menu-panel) {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  display: grid;
+  min-width: 9.25rem;
+  padding: 0.35rem;
+  border: 1px solid rgba(36, 68, 92, 0.16);
+  border-radius: 14px;
+  background: rgba(255, 251, 244, 0.98);
+  box-shadow: 0 14px 30px rgba(27, 36, 48, 0.16);
+  backdrop-filter: blur(10px);
+}
+
+:global(.map-style-menu-panel[hidden]) {
+  display: none;
+}
+
+:global(.map-style-option) {
+  padding: 0.6rem 0.75rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #24445c;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+:global(.map-style-option:hover) {
+  background: rgba(36, 68, 92, 0.08);
+}
+
+:global(.map-style-option[data-active="true"]) {
+  font-weight: 800;
 }
 
 :global(.popup-card) {
