@@ -103,6 +103,12 @@ const isPopupDescriptionExpanded = ref(false);
 const selectedOrganization = ref("");
 const selectedDistrict = ref("");
 const featureFilterQuery = ref("");
+const searchScopes = ref({
+  locations: true,
+  stations: true,
+  events: true,
+  people: true,
+});
 const activeEvent = ref<PoiEvent | null>(null);
 const activePerson = ref<PersonRecord | null>(null);
 const eventPanelWidth = ref(Math.round(window.innerWidth * 0.35));
@@ -262,8 +268,9 @@ const filteredFeatures = computed(() =>
     const matchesDistrict =
       !selectedDistrict.value ||
       feature.properties.districts.includes(selectedDistrict.value);
+    const matchesSourceKind = isFeatureSearchEnabled(feature);
 
-    return matchesOrganization && matchesDistrict;
+    return matchesOrganization && matchesDistrict && matchesSourceKind;
   }),
 );
 const filterMatches = computed<FilterMatch[]>(() => {
@@ -272,10 +279,17 @@ const filterMatches = computed<FilterMatch[]>(() => {
     return [];
   }
 
+  if (!Object.values(searchScopes.value).some(Boolean)) {
+    return [];
+  }
+
   const matches: FilterMatch[] = [];
 
   for (const feature of filteredFeatures.value) {
-    if (normalizeSearchText(feature.properties.title).includes(query)) {
+    if (
+      isFeatureSearchEnabled(feature) &&
+      normalizeSearchText(feature.properties.title).includes(query)
+    ) {
       matches.push({
         id: `poi:${feature.properties.featureId}`,
         feature,
@@ -285,6 +299,10 @@ const filterMatches = computed<FilterMatch[]>(() => {
         event: null,
         person: null,
       });
+    }
+
+    if (!searchScopes.value.events) {
+      continue;
     }
 
     for (const event of feature.properties.events) {
@@ -306,6 +324,10 @@ const filterMatches = computed<FilterMatch[]>(() => {
     if (matches.length >= FILTER_RESULT_LIMIT) {
       return matches.slice(0, FILTER_RESULT_LIMIT);
     }
+  }
+
+  if (!searchScopes.value.people) {
+    return matches.slice(0, FILTER_RESULT_LIMIT);
   }
 
   for (const person of allPeople.value) {
@@ -366,6 +388,10 @@ type ViewState = {
   poiId: string | null;
   organization: string | null;
   district: string | null;
+  locationsEnabled: boolean;
+  stationsEnabled: boolean;
+  eventsEnabled: boolean;
+  peopleEnabled: boolean;
 };
 
 type FilterMatch = {
@@ -403,8 +429,39 @@ const MIN_PLACE_RESULT_ZOOM = 11;
 const MIN_FILTER_RESULT_ZOOM = 13;
 const FILTER_RESULT_LIMIT = 20;
 
+function isFeatureSearchEnabled(feature: PoiFeature): boolean {
+  return feature.properties.sourceKind === "location"
+    ? searchScopes.value.locations
+    : searchScopes.value.stations;
+}
+
+function getFilterMatchKindLabel(match: FilterMatch): string {
+  if (match.kind === "event") {
+    return "Hendelse";
+  }
+
+  if (match.kind === "person") {
+    return "Person";
+  }
+
+  return match.feature.properties.sourceKind === "location"
+    ? "Lokasjon"
+    : "Stasjon";
+}
+
 function normalizeSearchText(value: string): string {
   return value.trim().toLocaleLowerCase();
+}
+
+function parseBooleanSearchParam(
+  value: string | null | undefined,
+  defaultValue: boolean,
+): boolean {
+  if (value === null || value === undefined || value === "") {
+    return defaultValue;
+  }
+
+  return value !== "0" && value.toLowerCase() !== "false";
 }
 
 function getDefaultDataUrl(fileName: string): string {
@@ -659,6 +716,13 @@ function parseViewState(search: string): ViewState {
   const personSlug = params.get("person")?.trim() || null;
   const organization = params.get("org")?.trim() || null;
   const district = params.get("district")?.trim() || null;
+  const locationsEnabled = parseBooleanSearchParam(
+    params.get("locations"),
+    true,
+  );
+  const stationsEnabled = parseBooleanSearchParam(params.get("stations"), true);
+  const eventsEnabled = parseBooleanSearchParam(params.get("events"), true);
+  const peopleEnabled = parseBooleanSearchParam(params.get("people"), true);
 
   return {
     eventSlug,
@@ -666,6 +730,10 @@ function parseViewState(search: string): ViewState {
     poiId,
     organization,
     district,
+    locationsEnabled,
+    stationsEnabled,
+    eventsEnabled,
+    peopleEnabled,
   };
 }
 
@@ -705,6 +773,30 @@ function writeUrlState(): void {
     url.searchParams.set("district", selectedDistrict.value);
   } else {
     url.searchParams.delete("district");
+  }
+
+  if (searchScopes.value.locations) {
+    url.searchParams.delete("locations");
+  } else {
+    url.searchParams.set("locations", "0");
+  }
+
+  if (searchScopes.value.stations) {
+    url.searchParams.delete("stations");
+  } else {
+    url.searchParams.set("stations", "0");
+  }
+
+  if (searchScopes.value.events) {
+    url.searchParams.delete("events");
+  } else {
+    url.searchParams.set("events", "0");
+  }
+
+  if (searchScopes.value.people) {
+    url.searchParams.delete("people");
+  } else {
+    url.searchParams.set("people", "0");
   }
 
   if (map.value) {
@@ -1149,9 +1241,22 @@ function findPersonBySlug(slug: string): PersonRecord | null {
 }
 
 function applyViewState(): void {
-  const { poiId, eventSlug, personSlug, organization, district } = parseViewState(
-    window.location.search,
-  );
+  const {
+    poiId,
+    eventSlug,
+    personSlug,
+    organization,
+    district,
+    locationsEnabled,
+    stationsEnabled,
+    eventsEnabled,
+    peopleEnabled,
+  } = parseViewState(window.location.search);
+
+  searchScopes.value.locations = locationsEnabled;
+  searchScopes.value.stations = stationsEnabled;
+  searchScopes.value.events = eventsEnabled;
+  searchScopes.value.people = peopleEnabled;
 
   if (organization && organizationOptions.value.includes(organization)) {
     selectedOrganization.value = organization;
@@ -1569,9 +1674,9 @@ watch(placeSearchQuery, (nextQuery) => {
   placeSearchError.value = "";
 });
 
-watch([selectedOrganization, selectedDistrict], () => {
+watch([selectedOrganization, selectedDistrict, searchScopes], () => {
   writeUrlState();
-});
+}, { deep: true });
 
 watch(isPlaceSearchOpen, (nextIsOpen) => {
   syncSearchToggleButton();
@@ -1643,6 +1748,26 @@ onBeforeUnmount(() => {
             </select>
           </label>
 
+          <fieldset class="search-scope-controls">
+            <legend>Søk i</legend>
+            <label class="search-scope-option">
+              <input v-model="searchScopes.locations" type="checkbox" />
+              <span>Lokasjoner</span>
+            </label>
+            <label class="search-scope-option">
+              <input v-model="searchScopes.stations" type="checkbox" />
+              <span>Stasjoner</span>
+            </label>
+            <label class="search-scope-option">
+              <input v-model="searchScopes.events" type="checkbox" />
+              <span>Hendelser</span>
+            </label>
+            <label class="search-scope-option">
+              <input v-model="searchScopes.people" type="checkbox" />
+              <span>Personer</span>
+            </label>
+          </fieldset>
+
           <label class="filter-field">
             <input
               v-model="featureFilterQuery"
@@ -1657,7 +1782,7 @@ onBeforeUnmount(() => {
             Viser de første {{ filterMatches.length }} treffene
           </p>
           <p v-else class="status-text">
-            Ingen punkter, hendelser eller personer matchet det navnet.
+            Ingen treff matchet det navnet i de valgte kategoriene.
           </p>
 
           <ul v-if="filterMatches.length" class="filter-results-list">
@@ -1667,13 +1792,7 @@ onBeforeUnmount(() => {
                 class="filter-result-button"
                 @click="openFilterMatch(match)"
               >
-                <span class="filter-result-kind">{{
-                  match.kind === "event"
-                    ? "Hendelse"
-                    : match.kind === "person"
-                      ? "Person"
-                      : "Punkt"
-                }}</span>
+                <span class="filter-result-kind">{{ getFilterMatchKindLabel(match) }}</span>
                 <strong>{{ match.label }}</strong>
                 <span class="filter-result-meta">{{ match.meta }}</span>
               </button>
@@ -2112,6 +2231,41 @@ onBeforeUnmount(() => {
 .filter-field input:focus {
   outline: 2px solid rgba(36, 68, 92, 0.2);
   outline-offset: 2px;
+}
+
+.search-scope-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(36, 68, 92, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 252, 246, 0.72);
+}
+
+.search-scope-controls legend {
+  padding: 0 0.2rem;
+  color: #7b5b3d;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.search-scope-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #12202d;
+  font-size: 0.92rem;
+}
+
+.search-scope-option input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: #24445c;
 }
 
 .filter-results-card {
@@ -2786,7 +2940,8 @@ onBeforeUnmount(() => {
   }
 
   .map-search-input-row,
-  .map-search-result {
+  .map-search-result,
+  .search-scope-controls {
     grid-template-columns: 1fr;
   }
 
