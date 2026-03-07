@@ -98,6 +98,8 @@ type MapHashState = {
 type ViewState = {
   eventSlug: string | null;
   poiId: string | null;
+  organization: string | null;
+  district: string | null;
 };
 
 type NominatimSearchResult = {
@@ -187,10 +189,14 @@ function parseViewState(search: string): ViewState {
   const params = new URLSearchParams(search);
   const poiId = params.get("poi")?.trim() || null;
   const eventSlug = params.get("event")?.trim() || null;
+  const organization = params.get("org")?.trim() || null;
+  const district = params.get("district")?.trim() || null;
 
   return {
     eventSlug,
     poiId,
+    organization,
+    district,
   };
 }
 
@@ -212,6 +218,18 @@ function writeUrlState(): void {
     url.searchParams.set("event", activeEvent.value.slug);
   } else {
     url.searchParams.delete("event");
+  }
+
+  if (selectedOrganization.value) {
+    url.searchParams.set("org", selectedOrganization.value);
+  } else {
+    url.searchParams.delete("org");
+  }
+
+  if (selectedDistrict.value) {
+    url.searchParams.set("district", selectedDistrict.value);
+  } else {
+    url.searchParams.delete("district");
   }
 
   if (map.value) {
@@ -458,7 +476,15 @@ function findFeatureByEventSlug(eventSlug: string): PoiFeature | null {
 }
 
 function applyViewState(): void {
-  const { poiId, eventSlug } = parseViewState(window.location.search);
+  const { poiId, eventSlug, organization, district } = parseViewState(window.location.search);
+
+  if (organization && organizationOptions.value.includes(organization)) {
+    selectedOrganization.value = organization;
+  }
+  if (district && districtOptions.value.includes(district)) {
+    selectedDistrict.value = district;
+  }
+
   const feature = poiId
     ? findFeatureById(poiId)
     : eventSlug
@@ -702,6 +728,10 @@ watch(placeSearchQuery, (nextQuery) => {
   isSearchingPlaces.value = false;
   placeSearchResults.value = [];
   placeSearchError.value = "";
+});
+
+watch([selectedOrganization, selectedDistrict], () => {
+  writeUrlState();
 });
 
 onBeforeUnmount(() => {
