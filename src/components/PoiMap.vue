@@ -231,8 +231,13 @@ type NominatimSearchResult = {
   type?: string;
 };
 
+type RuntimeConfigMode = "static" | "live" | "proxy";
+
+type RuntimeConfigSources = Partial<Record<RuntimeConfigMode, string>>;
+
 type RuntimeConfig = {
-  locationsDataUrl?: string;
+  config?: RuntimeConfigMode;
+  locationsData?: RuntimeConfigSources;
 };
 
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
@@ -246,9 +251,24 @@ function normalizeSearchText(value: string): string {
 
 function getDefaultDataUrl(): string {
   return new URL(
-    `${import.meta.env.BASE_URL}data.json`,
+    `${import.meta.env.BASE_URL}locationsData.json`,
     window.location.href,
   ).toString();
+}
+
+function resolveConfigUrl(url: string): string {
+  return new URL(url, window.location.href).toString();
+}
+
+function getLocationsDataUrl(config: RuntimeConfig): string {
+  const selectedConfig = config.config ?? "static";
+  const configuredUrl = config.locationsData?.[selectedConfig]?.trim();
+
+  if (configuredUrl) {
+    return resolveConfigUrl(configuredUrl);
+  }
+
+  return getDefaultDataUrl();
 }
 
 async function loadRuntimeConfig(): Promise<RuntimeConfig> {
@@ -257,7 +277,7 @@ async function loadRuntimeConfig(): Promise<RuntimeConfig> {
 
   if (!response.ok) {
     if (response.status === 404) {
-      return { locationsDataUrl: getDefaultDataUrl() };
+      return {};
     }
 
     throw new Error(`Unable to load config.json (${response.status})`);
@@ -364,8 +384,7 @@ function togglePlaceSearchPanel(): void {
 
 async function loadDataset(): Promise<void> {
   const config = await loadRuntimeConfig();
-  const locationsDataUrl =
-    config.locationsDataUrl?.trim() || getDefaultDataUrl();
+  const locationsDataUrl = getLocationsDataUrl(config);
   const response = await fetch(locationsDataUrl);
 
   if (!response.ok) {
