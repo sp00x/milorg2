@@ -745,9 +745,9 @@ function openFeaturePopup(feature: PoiFeature): void {
     `<section class="popup-card">`,
     `<p class="popup-kicker">${feature.properties.slug}</p>`,
     `<h3>${feature.properties.title}</h3>`,
-    `<p>${feature.properties.description || "No description available."}</p>`,
-    `<p><strong>Districts:</strong> ${formatList(feature.properties.districts)}</p>`,
-    `<p><strong>Organizations:</strong> ${formatList(feature.properties.organizations)}</p>`,
+    `<p>${feature.properties.description || "Ingen beskrivelse tilgjengelig."}</p>`,
+    `<p><strong>Distrikter:</strong> ${formatList(feature.properties.districts)}</p>`,
+    `<p><strong>Organisasjoner:</strong> ${formatList(feature.properties.organizations)}</p>`,
     `</section>`,
   ].join("");
 
@@ -1261,15 +1261,18 @@ onBeforeUnmount(() => {
   <div class="layout-shell">
     <aside class="info-panel">
       <div class="panel-copy">
-        <p class="eyebrow">Milorg Atlas</p>
-        <h1>Milorg2</h1>
+        <!-- <p class="eyebrow">Milorg Atlas</p> -->
+        <h1>Milorg 2 Utforsker</h1>
         <p class="lede">
-          An attempt at an easier way of exploring the dataset.
+          Alternativt grensesnitt for
+          <a href="https://norskmotstandsbevegelse.no/"
+            >norskmotstandsbevegelse.no</a
+          >
         </p>
         <div class="filter-controls">
           <label class="filter-field">
             <select v-model="selectedOrganization">
-              <option value="">All organizations</option>
+              <option value="">Alle organisasjoner</option>
               <option
                 v-for="organization in organizationOptions"
                 :key="organization"
@@ -1282,7 +1285,7 @@ onBeforeUnmount(() => {
 
           <label class="filter-field">
             <select v-model="selectedDistrict">
-              <option value="">All districts</option>
+              <option value="">Alle distrikter</option>
               <option
                 v-for="district in districtOptions"
                 :key="district"
@@ -1297,16 +1300,18 @@ onBeforeUnmount(() => {
             <input
               v-model="featureFilterQuery"
               type="search"
-              placeholder="Filter.."
+              placeholder="Søk.."
               spellcheck="false"
             />
           </label>
         </div>
         <div v-if="featureFilterQuery.trim()" class="filter-results-card">
           <p v-if="filterMatches.length" class="filter-results-label">
-            Showing the first {{ filterMatches.length }} matches
+            Viser de første {{ filterMatches.length }} treffene
           </p>
-          <p v-else class="status-text">No POIs or events matched that name.</p>
+          <p v-else class="status-text">
+            Ingen punkter eller hendelser matchet det navnet.
+          </p>
 
           <ul v-if="filterMatches.length" class="filter-results-list">
             <li v-for="match in filterMatches" :key="match.id">
@@ -1315,7 +1320,9 @@ onBeforeUnmount(() => {
                 class="filter-result-button"
                 @click="openFilterMatch(match)"
               >
-                <span class="filter-result-kind">{{ match.kind }}</span>
+                <span class="filter-result-kind">{{
+                  match.kind === "event" ? "Hendelse" : "Punkt"
+                }}</span>
                 <strong>{{ match.label }}</strong>
                 <span class="filter-result-meta">{{ match.meta }}</span>
               </button>
@@ -1334,16 +1341,16 @@ onBeforeUnmount(() => {
         <p>{{ selectedDescription }}</p>
         <dl class="detail-list">
           <div>
-            <dt>Districts</dt>
+            <dt>Distrikter</dt>
             <dd>
-              {{ selectedFeature.properties.districts.join(", ") || "None" }}
+              {{ selectedFeature.properties.districts.join(", ") || "Ingen" }}
             </dd>
           </div>
           <div>
-            <dt>Organizations</dt>
+            <dt>Organisasjoner</dt>
             <dd>
               {{
-                selectedFeature.properties.organizations.join(", ") || "None"
+                selectedFeature.properties.organizations.join(", ") || "Ingen"
               }}
             </dd>
           </div>
@@ -1351,7 +1358,7 @@ onBeforeUnmount(() => {
 
         <div class="event-section">
           <div class="event-section-header">
-            <h3>Events</h3>
+            <h3>Hendelser</h3>
             <span>{{ selectedFeature.properties.eventCount }}</span>
           </div>
 
@@ -1362,9 +1369,9 @@ onBeforeUnmount(() => {
             <table class="event-table">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Title</th>
-                  <th>Open</th>
+                  <th>Dato</th>
+                  <th>Tittel</th>
+                  <th>Åpne</th>
                 </tr>
               </thead>
               <tbody>
@@ -1380,7 +1387,7 @@ onBeforeUnmount(() => {
                       class="event-link"
                       @click="openEvent(event)"
                     >
-                      View
+                      Åpne
                     </button>
                   </td>
                 </tr>
@@ -1388,15 +1395,15 @@ onBeforeUnmount(() => {
             </table>
           </div>
 
-          <p v-else>No linked events for this point.</p>
+          <p v-else>Ingen tilknyttede hendelser for dette punktet.</p>
         </div>
       </section>
 
       <section v-else class="detail-card muted">
-        <h2>Inspect a point</h2>
+        <h2>Inspiser et punkt</h2>
         <p>
-          Click a single POI or zoom into a cluster to see its title, districts,
-          organizations, and event list.
+          Klikk på et enkelt punkt eller zoom inn på en klynge for å se
+          tittelen, distriktene, organisasjonene og hendelseslisten.
         </p>
       </section>
     </aside>
@@ -1412,15 +1419,13 @@ onBeforeUnmount(() => {
                 v-model="placeSearchQuery"
                 type="search"
                 name="place-search"
-                placeholder="Search by place name.."
+                placeholder="Søk etter stedsnavn.."
                 autocomplete="off"
               />
               <button type="submit" :disabled="isSearchingPlaces">
                 <span class="sr-only">
                   {{
-                    isSearchingPlaces
-                      ? "Searching for places"
-                      : "Search for place"
+                    isSearchingPlaces ? "Søker etter steder" : "Søk etter sted"
                   }}
                 </span>
                 <svg
@@ -1453,7 +1458,7 @@ onBeforeUnmount(() => {
           "
           class="map-search-status"
         >
-          No places matched that search.
+          Ingen steder matchet søket.
         </p>
 
         <ul v-if="placeSearchResults.length" class="map-search-results">
@@ -1473,13 +1478,13 @@ onBeforeUnmount(() => {
               class="map-search-go"
               @click="goToSearchResult(result)"
             >
-              Go to map
+              Gå til kart
             </button>
           </li>
         </ul>
       </section>
       <div v-if="loading || loadError" class="map-overlay">
-        <p>{{ loadError || "Preparing map…" }}</p>
+        <p>{{ loadError || "Forbereder kart…" }}</p>
       </div>
     </main>
 
@@ -1511,7 +1516,7 @@ onBeforeUnmount(() => {
     >
       <div class="event-panel-header">
         <div>
-          <p class="eyebrow">Event</p>
+          <p class="eyebrow">Hendelse</p>
           <h2>{{ activeEvent.title }}</h2>
           <p class="status-text">{{ formatEventDate(activeEvent.date) }}</p>
         </div>
@@ -1521,7 +1526,7 @@ onBeforeUnmount(() => {
             class="open-external-link"
             target="_blank"
             rel="noreferrer"
-            aria-label="Open event in new tab"
+            aria-label="Åpne hendelse i ny fane"
           >
             <svg
               aria-hidden="true"
@@ -1541,7 +1546,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="close-panel-button"
-            aria-label="Close event panel"
+            aria-label="Lukk hendelsespanelet"
             @click="closeEventPanel"
           >
             <span aria-hidden="true">X</span>
