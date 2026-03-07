@@ -93,6 +93,8 @@ const hoverPopup = shallowRef<maplibregl.Popup | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 const allFeatures = ref<PoiFeature[]>([]);
+const isSelectedDescriptionExpanded = ref(false);
+const isPopupDescriptionExpanded = ref(false);
 const selectedOrganization = ref("");
 const selectedDistrict = ref("");
 const featureFilterQuery = ref("");
@@ -117,17 +119,73 @@ let searchToggleButton: HTMLButtonElement | null = null;
 
 let updateFrame = 0;
 
+const DESCRIPTION_PREVIEW_LIMIT = 500;
+
+type DescriptionPreview = {
+  text: string;
+  truncated: boolean;
+};
+
+function getDescriptionPreview(
+  text: string,
+  expanded: boolean,
+): DescriptionPreview {
+  if (expanded || text.length <= DESCRIPTION_PREVIEW_LIMIT) {
+    return {
+      text,
+      truncated: false,
+    };
+  }
+
+  return {
+    text: text.slice(0, DESCRIPTION_PREVIEW_LIMIT).trimEnd(),
+    truncated: true,
+  };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 const selectedDescription = computed(
   () =>
     selectedFeature.value?.properties.description ??
     "No description available.",
 );
+const selectedDescriptionPreview = computed(() =>
+  getDescriptionPreview(
+    selectedDescription.value,
+    isSelectedDescriptionExpanded.value,
+  ),
+);
+const selectedFeatureUrl = computed(() => {
+  const feature = selectedFeature.value;
+  if (!feature || feature.properties.sourceKind !== "station") {
+    return "";
+  }
+
+  return `https://norskmotstandsbevegelse.no/stations/${feature.properties.slug}`;
+});
 const activeEventUrl = computed(() => {
   if (!activeEvent.value) {
     return "";
   }
 
   return `https://norskmotstandsbevegelse.no/events/${activeEvent.value.slug}`;
+});
+const activeSidePanelUrl = computed(() => activeEventUrl.value || selectedFeatureUrl.value);
+const activeSidePanelTitle = computed(() => activeEvent.value?.title || selectedFeature.value?.properties.title || "");
+const activeSidePanelKicker = computed(() => {
+  if (activeEvent.value) {
+    return "Hendelse";
+  }
+
+  return selectedFeature.value?.properties.sourceLabel ?? "";
 });
 const organizationOptions = computed(() =>
   Array.from(
@@ -170,7 +228,7 @@ const filterMatches = computed<FilterMatch[]>(() => {
         feature,
         kind: "poi",
         label: feature.properties.title,
-        meta: feature.properties.slug,
+        meta: `${feature.properties.sourceLabel} - ${feature.properties.placeType}`,
         event: null,
       });
     }
@@ -185,7 +243,7 @@ const filterMatches = computed<FilterMatch[]>(() => {
         feature,
         kind: "event",
         label: event.title,
-        meta: feature.properties.title,
+        meta: `${feature.properties.title} (${feature.properties.sourceLabel})`,
         event,
       });
     }
@@ -237,6 +295,7 @@ type RuntimeConfigSources = Partial<Record<RuntimeConfigMode, string>>;
 
 type RuntimeConfig = {
   config?: RuntimeConfigMode;
+  stationsData?: RuntimeConfigSources;
   locationsData?: RuntimeConfigSources;
 };
 
@@ -249,9 +308,9 @@ function normalizeSearchText(value: string): string {
   return value.trim().toLocaleLowerCase();
 }
 
-function getDefaultDataUrl(): string {
+function getDefaultDataUrl(fileName: string): string {
   return new URL(
-    `${import.meta.env.BASE_URL}locationsData.json`,
+    `${import.meta.env.BASE_URL}${fileName}`,
     window.location.href,
   ).toString();
 }
@@ -260,15 +319,19 @@ function resolveConfigUrl(url: string): string {
   return new URL(url, window.location.href).toString();
 }
 
-function getLocationsDataUrl(config: RuntimeConfig): string {
+function getDatasetUrl(
+  config: RuntimeConfig,
+  key: "locationsData" | "stationsData",
+  fallbackFileName: string,
+): string {
   const selectedConfig = config.config ?? "static";
-  const configuredUrl = config.locationsData?.[selectedConfig]?.trim();
+  const configuredUrl = config[key]?.[selectedConfig]?.trim();
 
   if (configuredUrl) {
     return resolveConfigUrl(configuredUrl);
   }
 
-  return getDefaultDataUrl();
+  return getDefaultDataUrl(fallbackFileName);
 }
 
 async function loadRuntimeConfig(): Promise<RuntimeConfig> {
@@ -384,15 +447,31 @@ function togglePlaceSearchPanel(): void {
 
 async function loadDataset(): Promise<void> {
   const config = await loadRuntimeConfig();
-  const locationsDataUrl = getLocationsDataUrl(config);
-  const response = await fetch(locationsDataUrl);
+  const loadedFeatures = await Promise.all([
+    {
+      key: "locationsData" as const,
+      fallbackFileName: "locationsData.json",
+      label: "locations dataset",
+      sourceKind: "location" as const,
+    },
+    {
+      key: "stationsData" as const,
+      fallbackFileName: "stationsData.json",
+      label: "stations dataset",
+      sourceKind: "station" as const,
+    },
+  ].map(async ({ key, fallbackFileName, label, sourceKind }) => {
+    const response = await fetch(getDatasetUrl(config, key, fallbackFileName));
 
-  if (!response.ok) {
-    throw new Error(`Unable to load dataset (${response.status})`);
-  }
+    if (!response.ok) {
+      throw new Error(`Unable to load ${label} (${response.status})`);
+    }
 
-  const dataset = (await response.json()) as PoiDataset;
-  allFeatures.value = datasetToFeatureCollection(dataset).features;
+    const dataset = (await response.json()) as PoiDataset;
+    return datasetToFeatureCollection(dataset, { sourceKind }).features;
+  }));
+
+  allFeatures.value = loadedFeatures.flat();
 }
 
 function setVisibleFeatures(nextFeatures: PoiFeature[]): void {
@@ -520,6 +599,8 @@ function writeUrlState(): void {
 function closeDetails(updateUrl = true): void {
   selectedFeature.value = null;
   activeEvent.value = null;
+  isSelectedDescriptionExpanded.value = false;
+  isPopupDescriptionExpanded.value = false;
   popup.value?.remove();
   popup.value = null;
 
@@ -538,9 +619,14 @@ function openEvent(event: PoiEvent): void {
   writeUrlState();
 }
 
-function closeEventPanel(): void {
-  activeEvent.value = null;
-  writeUrlState();
+function closeSidePanel(): void {
+  if (activeEvent.value) {
+    activeEvent.value = null;
+    writeUrlState();
+    return;
+  }
+
+  closeDetails();
 }
 
 const resizeHandleRef = ref<HTMLDivElement | null>(null);
@@ -758,20 +844,30 @@ function openFeaturePopup(feature: PoiFeature): void {
     return;
   }
 
+  const isSameFeature = selectedFeature.value?.id === feature.id;
+
   closeHoverPopup();
   selectedFeature.value = feature;
   activeEvent.value = null;
+  isSelectedDescriptionExpanded.value = false;
+  if (!isSameFeature) {
+    isPopupDescriptionExpanded.value = false;
+  }
   popup.value?.remove();
   popup.value = null;
 
   const [lng, lat] = feature.geometry.coordinates;
+  const descriptionPreview = getDescriptionPreview(
+    feature.properties.description || "Ingen beskrivelse tilgjengelig.",
+    isPopupDescriptionExpanded.value,
+  );
   const popupHtml = [
     `<section class="popup-card">`,
-    `<p class="popup-kicker">${feature.properties.slug}</p>`,
-    `<h3>${feature.properties.title}</h3>`,
-    `<p>${feature.properties.description || "Ingen beskrivelse tilgjengelig."}</p>`,
-    `<p><strong>Distrikter:</strong> ${formatList(feature.properties.districts)}</p>`,
-    `<p><strong>Organisasjoner:</strong> ${formatList(feature.properties.organizations)}</p>`,
+    `<p class="popup-kicker">${feature.properties.sourceLabel} - ${feature.properties.placeType}</p>`,
+    `<h3>${escapeHtml(feature.properties.title)}</h3>`,
+    `<p>${escapeHtml(descriptionPreview.text)}${descriptionPreview.truncated ? '<button type="button" class="description-inline-toggle" data-popup-description-expand="true">...</button>' : ""}</p>`,
+    `<p><strong>Distrikter:</strong> ${escapeHtml(formatList(feature.properties.districts))}</p>`,
+    `<p><strong>Organisasjoner:</strong> ${escapeHtml(formatList(feature.properties.organizations))}</p>`,
     `</section>`,
   ].join("");
 
@@ -784,6 +880,14 @@ function openFeaturePopup(feature: PoiFeature): void {
     .setLngLat(toLngLat([lng, lat]))
     .setHTML(popupHtml)
     .addTo(currentMap);
+
+  popup.value
+    .getElement()
+    .querySelector<HTMLElement>("[data-popup-description-expand='true']")
+    ?.addEventListener("click", () => {
+      isPopupDescriptionExpanded.value = true;
+      openFeaturePopup(feature);
+    });
 
   writeUrlState();
 }
@@ -826,7 +930,10 @@ function findFeatureById(id: string | number | undefined): PoiFeature | null {
 
   return (
     allFeatures.value.find(
-      (feature) => feature.id === id || feature.properties.featureId === id,
+      (feature) =>
+        feature.id === id ||
+        feature.properties.featureId === id ||
+        feature.properties.legacyFeatureId === id,
     ) ?? null
   );
 }
@@ -1360,9 +1467,24 @@ onBeforeUnmount(() => {
       </div>
 
       <section v-if="selectedFeature" class="detail-card">
-        <p class="eyebrow">{{ selectedFeature.properties.slug }}</p>
+        <p class="eyebrow">
+          {{ selectedFeature.properties.sourceLabel }}
+          <span v-if="selectedFeature.properties.placeType">
+            - {{ selectedFeature.properties.placeType }}
+          </span>
+        </p>
         <h2>{{ selectedFeature.properties.title }}</h2>
-        <p>{{ selectedDescription }}</p>
+        <p>
+          {{ selectedDescriptionPreview.text }}
+          <button
+            v-if="selectedDescriptionPreview.truncated"
+            type="button"
+            class="description-inline-toggle"
+            @click="isSelectedDescriptionExpanded = true"
+          >
+            ...
+          </button>
+        </p>
         <dl class="detail-list">
           <div>
             <dt>Distrikter</dt>
@@ -1525,7 +1647,7 @@ onBeforeUnmount(() => {
     />
 
     <div
-      v-if="activeEvent"
+      v-if="activeSidePanelUrl"
       ref="resizeHandleRef"
       class="event-panel-resize-handle"
       :style="{ right: `${eventPanelWidth}px` }"
@@ -1536,15 +1658,15 @@ onBeforeUnmount(() => {
     />
 
     <aside
-      v-if="activeEvent"
+      v-if="activeSidePanelUrl"
       class="event-panel"
       :style="{ width: `${eventPanelWidth}px` }"
     >
       <div class="event-panel-header">
         <div>
-          <p class="eyebrow">Hendelse</p>
-          <h2>{{ activeEvent.title }}</h2>
-          <p class="status-text">
+          <p class="eyebrow">{{ activeSidePanelKicker }}</p>
+          <h2>{{ activeSidePanelTitle }}</h2>
+          <p v-if="activeEvent" class="status-text">
             <span class="date-text">{{
               formatEventDate(activeEvent.date)
             }}</span>
@@ -1552,11 +1674,11 @@ onBeforeUnmount(() => {
         </div>
         <div class="event-panel-actions">
           <a
-            :href="activeEventUrl"
+            :href="activeSidePanelUrl"
             class="open-external-link"
             target="_blank"
             rel="noreferrer"
-            aria-label="Åpne hendelse i ny fane"
+            :aria-label="`Åpne ${activeSidePanelTitle} i ny fane`"
           >
             <svg
               aria-hidden="true"
@@ -1576,8 +1698,8 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="close-panel-button"
-            aria-label="Lukk hendelsespanelet"
-            @click="closeEventPanel"
+            aria-label="Lukk sidepanelet"
+            @click="closeSidePanel"
           >
             <span aria-hidden="true">X</span>
           </button>
@@ -1586,8 +1708,8 @@ onBeforeUnmount(() => {
 
       <div class="event-frame-wrap">
         <iframe
-          :src="activeEventUrl"
-          :title="activeEvent.title"
+          :src="activeSidePanelUrl"
+          :title="activeSidePanelTitle"
           class="event-frame"
           loading="lazy"
           referrerpolicy="strict-origin-when-cross-origin"
@@ -1861,6 +1983,22 @@ onBeforeUnmount(() => {
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.14em;
+}
+
+.description-inline-toggle,
+:global(.description-inline-toggle) {
+  display: inline;
+  margin-left: 0.2rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #24445c;
+  font: inherit;
+  font-weight: 700;
+  line-height: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
 }
 
 .event-panel-resize-handle {

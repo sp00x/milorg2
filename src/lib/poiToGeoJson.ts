@@ -6,11 +6,17 @@ import type {
   PoiFeature,
   PoiFeatureCollection,
   PoiRecord,
+  PoiSourceKind,
 } from '../types/poi'
 
 const FALLBACK_COLOR = '#355c7d'
+const STATION_COLOR = '#7d4a24'
 const LIGHT_STROKE_COLOR = '#fffaf0'
 const DARK_STROKE_COLOR = '#24445c'
+
+type FeatureOptions = {
+  sourceKind?: PoiSourceKind
+}
 
 export function portableTextToPlainText(blocks: PoiDescriptionBlock[] | null): string {
   if (!blocks?.length) {
@@ -50,13 +56,17 @@ function getStrokeColor(fillColor: string): string {
   return luminance > 0.78 ? DARK_STROKE_COLOR : LIGHT_STROKE_COLOR
 }
 
-export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | null {
+export function toPoiFeature(record: PoiRecord, index: number, options: FeatureOptions = {}): PoiFeature | null {
   if (!isValidCoordinate(record)) {
     return null
   }
 
-  const featureId = `${record.slug}-${index}`
-  const color = normalizeColor(record.color)
+  const sourceKind = options.sourceKind ?? 'location'
+  const sourceLabel = sourceKind === 'station' ? 'Station' : 'Location'
+  const legacyFeatureId = `${record.slug}-${index}`
+  const featureId = `${sourceKind}:${legacyFeatureId}`
+  const fallbackColor = sourceKind === 'station' ? STATION_COLOR : FALLBACK_COLOR
+  const color = normalizeColor(record.color ?? fallbackColor)
 
   return {
     id: featureId,
@@ -68,25 +78,29 @@ export function toPoiFeature(record: PoiRecord, index: number): PoiFeature | nul
     properties: {
       color,
       description: portableTextToPlainText(record.description),
-      districts: record.districts,
+      districts: record.districts ?? [],
       eventCount: record.events.length,
       events: record.events,
       eventTitles: record.events.map((event) => event.title),
       featureId,
-      organizations: record.organizations,
-      people: record.people,
+      legacyFeatureId,
+      organizations: record.organizations ?? [],
+      people: record.people ?? [],
+      placeType: record.type ?? sourceLabel,
       slug: record.slug,
+      sourceKind,
+      sourceLabel,
       strokeColor: getStrokeColor(color),
       title: record.title,
     },
   }
 }
 
-export function datasetToFeatureCollection(dataset: PoiDataset): PoiFeatureCollection {
+export function datasetToFeatureCollection(dataset: PoiDataset, options: FeatureOptions = {}): PoiFeatureCollection {
   return {
     type: 'FeatureCollection',
     features: dataset.result
-      .map((record, index) => toPoiFeature(record, index))
+      .map((record, index) => toPoiFeature(record, index, options))
       .filter((feature): feature is PoiFeature => feature !== null),
   }
 }

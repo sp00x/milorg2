@@ -27,19 +27,22 @@ export interface PoiCoordinates {
   lng: number
 }
 
+export type PoiSourceKind = 'location' | 'station'
+
 export interface PoiRecord {
-  color: string | null
+  color?: string | null
   coordinates: PoiCoordinates | null
   description: PoiDescriptionBlock[] | null
-  districts: string[]
+  districts?: string[]
   events: PoiEvent[]
   gallery: unknown[]
   links: PoiLink[]
   movie: string | null
-  organizations: string[]
-  people: string[]
+  organizations?: string[]
+  people?: string[]
   slug: string
   title: string
+  type?: string | null
 }
 
 export interface PoiDataset {
@@ -54,9 +57,13 @@ export interface PoiFeatureProperties {
   events: PoiEvent[]
   eventTitles: string[]
   featureId: string
+  legacyFeatureId: string
   organizations: string[]
+  placeType: string
   people: string[]
   slug: string
+  sourceKind: PoiSourceKind
+  sourceLabel: string
   strokeColor: string
   title: string
 }
