@@ -236,6 +236,24 @@ const districtOptions = computed(() =>
     ),
   ).sort((left, right) => left.localeCompare(right, "nb-NO")),
 );
+const selectedFeaturePeople = computed(() => {
+  const feature = selectedFeature.value;
+  if (!feature) {
+    return [];
+  }
+
+  const relatedPeople = allPeople.value.filter((person) =>
+    feature.properties.sourceKind === "station"
+      ? person.stations.some((station) => station.slug === feature.properties.slug)
+      : person.locations.some(
+          (location) => location.slug === feature.properties.slug,
+        ),
+  );
+
+  return relatedPeople.sort((left, right) =>
+    left.name.localeCompare(right.name, "nb-NO"),
+  );
+});
 const filteredFeatures = computed(() =>
   allFeatures.value.filter((feature) => {
     const matchesOrganization =
@@ -732,6 +750,13 @@ function openEvent(event: PoiEvent): void {
 
 function openPersonEvent(event: PoiEvent): void {
   activeEvent.value = event;
+  writeUrlState();
+}
+
+function openRelatedPerson(person: PersonRecord): void {
+  activePerson.value = person;
+  activeEvent.value = null;
+  isActivePersonDescriptionExpanded.value = false;
   writeUrlState();
 }
 
@@ -1740,6 +1765,28 @@ onBeforeUnmount(() => {
 
           <p v-else>Ingen tilknyttede hendelser for dette punktet.</p>
         </div>
+
+        <div v-if="selectedFeaturePeople.length" class="event-section">
+          <div class="event-section-header">
+            <h3>Personer</h3>
+            <span>{{ selectedFeaturePeople.length }}</span>
+          </div>
+
+          <ul class="related-people-list">
+            <li v-for="person in selectedFeaturePeople" :key="person.slug">
+              <button
+                type="button"
+                class="filter-result-button related-person-button"
+                @click="openRelatedPerson(person)"
+              >
+                <strong>{{ person.name }}</strong>
+                <span v-if="person.secretName || person.home" class="filter-result-meta">
+                  {{ [person.secretName, person.home].filter(Boolean).join(" - ") }}
+                </span>
+              </button>
+            </li>
+          </ul>
+        </div>
       </section>
 
       <section v-else-if="activePerson" class="detail-card">
@@ -2392,6 +2439,19 @@ onBeforeUnmount(() => {
 .detail-list div {
   display: grid;
   gap: 0.2rem;
+}
+
+.related-people-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.related-person-button {
+  width: 100%;
+  text-align: left;
 }
 
 .detail-card.muted {
