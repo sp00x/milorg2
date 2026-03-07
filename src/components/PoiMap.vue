@@ -18,6 +18,8 @@ import {
   toLngLat,
 } from "../lib/poiToGeoJson";
 import type {
+  PersonDataset,
+  PersonRecord,
   PoiDataset,
   PoiEvent,
   PoiFeature,
@@ -93,12 +95,14 @@ const hoverPopup = shallowRef<maplibregl.Popup | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 const allFeatures = ref<PoiFeature[]>([]);
+const allPeople = ref<PersonRecord[]>([]);
 const isSelectedDescriptionExpanded = ref(false);
 const isPopupDescriptionExpanded = ref(false);
 const selectedOrganization = ref("");
 const selectedDistrict = ref("");
 const featureFilterQuery = ref("");
 const activeEvent = ref<PoiEvent | null>(null);
+const activePerson = ref<PersonRecord | null>(null);
 const eventPanelWidth = ref(Math.round(window.innerWidth * 0.35));
 const infoPanelWidth = ref(Math.round(window.innerWidth * 0.2));
 const isResizing = ref(false);
@@ -171,6 +175,13 @@ const selectedFeatureUrl = computed(() => {
 
   return `https://norskmotstandsbevegelse.no/stations/${feature.properties.slug}`;
 });
+const activePersonUrl = computed(() => {
+  if (!activePerson.value) {
+    return "";
+  }
+
+  return `https://norskmotstandsbevegelse.no/people/${activePerson.value.slug}`;
+});
 const activeEventUrl = computed(() => {
   if (!activeEvent.value) {
     return "";
@@ -178,11 +189,23 @@ const activeEventUrl = computed(() => {
 
   return `https://norskmotstandsbevegelse.no/events/${activeEvent.value.slug}`;
 });
-const activeSidePanelUrl = computed(() => activeEventUrl.value || selectedFeatureUrl.value);
-const activeSidePanelTitle = computed(() => activeEvent.value?.title || selectedFeature.value?.properties.title || "");
+const activeSidePanelUrl = computed(
+  () => activeEventUrl.value || activePersonUrl.value || selectedFeatureUrl.value,
+);
+const activeSidePanelTitle = computed(
+  () =>
+    activeEvent.value?.title ||
+    activePerson.value?.name ||
+    selectedFeature.value?.properties.title ||
+    "",
+);
 const activeSidePanelKicker = computed(() => {
   if (activeEvent.value) {
     return "Hendelse";
+  }
+
+  if (activePerson.value) {
+    return "Person";
   }
 
   return selectedFeature.value?.properties.sourceLabel ?? "";
@@ -230,6 +253,7 @@ const filterMatches = computed<FilterMatch[]>(() => {
         label: feature.properties.title,
         meta: `${feature.properties.sourceLabel} - ${feature.properties.placeType}`,
         event: null,
+        person: null,
       });
     }
 
@@ -245,11 +269,53 @@ const filterMatches = computed<FilterMatch[]>(() => {
         label: event.title,
         meta: `${feature.properties.title} (${feature.properties.sourceLabel})`,
         event,
+        person: null,
       });
     }
 
     if (matches.length >= FILTER_RESULT_LIMIT) {
-      break;
+      return matches.slice(0, FILTER_RESULT_LIMIT);
+    }
+  }
+
+  for (const person of allPeople.value) {
+    const name = normalizeSearchText(person.name);
+    const secretName = normalizeSearchText(person.secretName ?? "");
+    const home = normalizeSearchText(person.home ?? "");
+
+    if (
+      !name.includes(query) &&
+      !secretName.includes(query) &&
+      !home.includes(query)
+    ) {
+      continue;
+    }
+
+    const relatedFeature = findFeatureForPerson(person);
+    if (!relatedFeature) {
+      continue;
+    }
+
+    const relatedCount =
+      person.stations.length + person.locations.length + person.events.length;
+    const metaParts = [
+      person.secretName?.trim(),
+      person.home?.trim(),
+      relatedCount ? `${relatedCount} koblinger` : "",
+    ].filter(Boolean);
+
+    matches.push({
+      id: `person:${person.slug}`,
+      feature: relatedFeature,
+      kind: "person",
+      label: person.name,
+      meta: metaParts.join(" - ") || "Person",
+      event: null,
+      person,
+    });
+
+    if (matches.length >= FILTER_RESULT_LIMIT) {
+      return matches.slice(0, FILTER_RESULT_LIMIT);
     }
   }
 
@@ -266,6 +332,7 @@ type MapHashState = {
 
 type ViewState = {
   eventSlug: string | null;
+  personSlug: string | null;
   poiId: string | null;
   organization: string | null;
   district: string | null;
@@ -274,10 +341,11 @@ type ViewState = {
 type FilterMatch = {
   id: string;
   feature: PoiFeature;
-  kind: "poi" | "event";
+  kind: "poi" | "event" | "person";
   label: string;
   meta: string;
   event: PoiEvent | null;
+  person: PersonRecord | null;
 };
 
 type NominatimSearchResult = {
@@ -297,6 +365,7 @@ type RuntimeConfig = {
   config?: RuntimeConfigMode;
   stationsData?: RuntimeConfigSources;
   locationsData?: RuntimeConfigSources;
+  peopleData?: RuntimeConfigSources;
 };
 
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
@@ -321,7 +390,7 @@ function resolveConfigUrl(url: string): string {
 
 function getDatasetUrl(
   config: RuntimeConfig,
-  key: "locationsData" | "stationsData",
+  key: "locationsData" | "stationsData" | "peopleData",
   fallbackFileName: string,
 ): string {
   const selectedConfig = config.config ?? "static";
@@ -447,31 +516,49 @@ function togglePlaceSearchPanel(): void {
 
 async function loadDataset(): Promise<void> {
   const config = await loadRuntimeConfig();
-  const loadedFeatures = await Promise.all([
-    {
-      key: "locationsData" as const,
-      fallbackFileName: "locationsData.json",
-      label: "locations dataset",
-      sourceKind: "location" as const,
-    },
-    {
-      key: "stationsData" as const,
-      fallbackFileName: "stationsData.json",
-      label: "stations dataset",
-      sourceKind: "station" as const,
-    },
-  ].map(async ({ key, fallbackFileName, label, sourceKind }) => {
-    const response = await fetch(getDatasetUrl(config, key, fallbackFileName));
+  const [loadedFeatures, peopleDataset] = await Promise.all([
+    Promise.all(
+      [
+        {
+          key: "locationsData" as const,
+          fallbackFileName: "locationsData.json",
+          label: "locations dataset",
+          sourceKind: "location" as const,
+        },
+        {
+          key: "stationsData" as const,
+          fallbackFileName: "stationsData.json",
+          label: "stations dataset",
+          sourceKind: "station" as const,
+        },
+      ].map(async ({ key, fallbackFileName, label, sourceKind }) => {
+        const response = await fetch(
+          getDatasetUrl(config, key, fallbackFileName),
+        );
 
-    if (!response.ok) {
-      throw new Error(`Unable to load ${label} (${response.status})`);
-    }
+        if (!response.ok) {
+          throw new Error(`Unable to load ${label} (${response.status})`);
+        }
 
-    const dataset = (await response.json()) as PoiDataset;
-    return datasetToFeatureCollection(dataset, { sourceKind }).features;
-  }));
+        const dataset = (await response.json()) as PoiDataset;
+        return datasetToFeatureCollection(dataset, { sourceKind }).features;
+      }),
+    ),
+    (async () => {
+      const response = await fetch(
+        getDatasetUrl(config, "peopleData", "peopleData.json"),
+      );
+
+      if (!response.ok) {
+        throw new Error(`Unable to load people dataset (${response.status})`);
+      }
+
+      return (await response.json()) as PersonDataset;
+    })(),
+  ]);
 
   allFeatures.value = loadedFeatures.flat();
+  allPeople.value = peopleDataset.result;
 }
 
 function setVisibleFeatures(nextFeatures: PoiFeature[]): void {
@@ -539,11 +626,13 @@ function parseViewState(search: string): ViewState {
   const params = new URLSearchParams(search);
   const poiId = params.get("poi")?.trim() || null;
   const eventSlug = params.get("event")?.trim() || null;
+  const personSlug = params.get("person")?.trim() || null;
   const organization = params.get("org")?.trim() || null;
   const district = params.get("district")?.trim() || null;
 
   return {
     eventSlug,
+    personSlug,
     poiId,
     organization,
     district,
@@ -568,6 +657,12 @@ function writeUrlState(): void {
     url.searchParams.set("event", activeEvent.value.slug);
   } else {
     url.searchParams.delete("event");
+  }
+
+  if (activePerson.value?.slug) {
+    url.searchParams.set("person", activePerson.value.slug);
+  } else {
+    url.searchParams.delete("person");
   }
 
   if (selectedOrganization.value) {
@@ -599,6 +694,7 @@ function writeUrlState(): void {
 function closeDetails(updateUrl = true): void {
   selectedFeature.value = null;
   activeEvent.value = null;
+  activePerson.value = null;
   isSelectedDescriptionExpanded.value = false;
   isPopupDescriptionExpanded.value = false;
   popup.value?.remove();
@@ -616,12 +712,19 @@ function closeHoverPopup(): void {
 
 function openEvent(event: PoiEvent): void {
   activeEvent.value = event;
+  activePerson.value = null;
   writeUrlState();
 }
 
 function closeSidePanel(): void {
   if (activeEvent.value) {
     activeEvent.value = null;
+    writeUrlState();
+    return;
+  }
+
+  if (activePerson.value) {
+    activePerson.value = null;
     writeUrlState();
     return;
   }
@@ -828,6 +931,14 @@ function focusFeature(feature: PoiFeature): void {
 }
 
 function openFilterMatch(match: FilterMatch): void {
+  if (match.kind === "person") {
+    focusFeature(match.feature);
+    activePerson.value = match.person;
+    activeEvent.value = null;
+    writeUrlState();
+    return;
+  }
+
   focusFeature(match.feature);
 
   if (match.kind !== "event") {
@@ -849,6 +960,7 @@ function openFeaturePopup(feature: PoiFeature): void {
   closeHoverPopup();
   selectedFeature.value = feature;
   activeEvent.value = null;
+  activePerson.value = null;
   isSelectedDescriptionExpanded.value = false;
   if (!isSameFeature) {
     isPopupDescriptionExpanded.value = false;
@@ -946,8 +1058,50 @@ function findFeatureByEventSlug(eventSlug: string): PoiFeature | null {
   );
 }
 
+function findFeatureBySlugAndKind(
+  slug: string,
+  sourceKind: "location" | "station",
+): PoiFeature | null {
+  return (
+    allFeatures.value.find(
+      (feature) =>
+        feature.properties.slug === slug &&
+        feature.properties.sourceKind === sourceKind,
+    ) ?? null
+  );
+}
+
+function findFeatureForPerson(person: PersonRecord): PoiFeature | null {
+  for (const station of person.stations) {
+    const feature = findFeatureBySlugAndKind(station.slug, "station");
+    if (feature) {
+      return feature;
+    }
+  }
+
+  for (const location of person.locations) {
+    const feature = findFeatureBySlugAndKind(location.slug, "location");
+    if (feature) {
+      return feature;
+    }
+  }
+
+  for (const event of person.events) {
+    const feature = findFeatureByEventSlug(event.slug);
+    if (feature) {
+      return feature;
+    }
+  }
+
+  return null;
+}
+
+function findPersonBySlug(slug: string): PersonRecord | null {
+  return allPeople.value.find((person) => person.slug === slug) ?? null;
+}
+
 function applyViewState(): void {
-  const { poiId, eventSlug, organization, district } = parseViewState(
+  const { poiId, eventSlug, personSlug, organization, district } = parseViewState(
     window.location.search,
   );
 
@@ -958,13 +1112,24 @@ function applyViewState(): void {
     selectedDistrict.value = district;
   }
 
+  const person = personSlug ? findPersonBySlug(personSlug) : null;
   const feature = poiId
     ? findFeatureById(poiId)
     : eventSlug
       ? findFeatureByEventSlug(eventSlug)
-      : null;
+      : person
+        ? findFeatureForPerson(person)
+        : null;
+
+  if (person) {
+    activePerson.value = person;
+  }
 
   if (!feature) {
+    if (person) {
+      writeUrlState();
+    }
+
     return;
   }
 
@@ -976,6 +1141,8 @@ function applyViewState(): void {
     : null;
   if (event) {
     activeEvent.value = event;
+  } else if (person) {
+    activePerson.value = person;
   }
 
   map.value?.easeTo({
@@ -1441,7 +1608,7 @@ onBeforeUnmount(() => {
             Viser de første {{ filterMatches.length }} treffene
           </p>
           <p v-else class="status-text">
-            Ingen punkter eller hendelser matchet det navnet.
+            Ingen punkter, hendelser eller personer matchet det navnet.
           </p>
 
           <ul v-if="filterMatches.length" class="filter-results-list">
@@ -1452,7 +1619,11 @@ onBeforeUnmount(() => {
                 @click="openFilterMatch(match)"
               >
                 <span class="filter-result-kind">{{
-                  match.kind === "event" ? "Hendelse" : "Punkt"
+                  match.kind === "event"
+                    ? "Hendelse"
+                    : match.kind === "person"
+                      ? "Person"
+                      : "Punkt"
                 }}</span>
                 <strong>{{ match.label }}</strong>
                 <span class="filter-result-meta">{{ match.meta }}</span>

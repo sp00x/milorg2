@@ -27,6 +27,11 @@ export interface PoiCoordinates {
   lng: number
 }
 
+export interface PoiRelatedEntity {
+  slug: string
+  title: string
+}
+
 export type PoiSourceKind = 'location' | 'station'
 
 export interface PoiRecord {
@@ -47,6 +52,26 @@ export interface PoiRecord {
 
 export interface PoiDataset {
   result: PoiRecord[]
+}
+
+export interface PersonRecord {
+  birthYear: number | null
+  description: PoiDescriptionBlock[] | null
+  events: PoiEvent[]
+  gallery: unknown[]
+  home: string | null
+  links: PoiLink[]
+  locations: PoiRelatedEntity[]
+  movie: string | null
+  name: string
+  outlines: PoiRelatedEntity[]
+  secretName: string | null
+  slug: string
+  stations: PoiRelatedEntity[]
+}
+
+export interface PersonDataset {
+  result: PersonRecord[]
 }
 
 export interface PoiFeatureProperties {
