@@ -249,16 +249,19 @@ function closeEventPanel(): void {
   writeUrlState();
 }
 
-function startResize(e: MouseEvent): void {
+const resizeHandleRef = ref<HTMLDivElement | null>(null);
+const pointerId = ref<number>(0);
+
+function startResize(e: PointerEvent): void {
   e.preventDefault();
   isResizing.value = true;
-  document.addEventListener("mousemove", handleResize);
-  document.addEventListener("mouseup", stopResize);
+  pointerId.value = e.pointerId;
+  resizeHandleRef.value?.setPointerCapture(e.pointerId);
   document.body.style.cursor = "col-resize";
   document.body.style.userSelect = "none";
 }
 
-function handleResize(e: MouseEvent): void {
+function handleResize(e: PointerEvent): void {
   if (!isResizing.value || e.buttons !== 1) {
     stopResize();
     return;
@@ -268,9 +271,9 @@ function handleResize(e: MouseEvent): void {
 }
 
 function stopResize(): void {
+  if (!isResizing.value) return;
   isResizing.value = false;
-  document.removeEventListener("mousemove", handleResize);
-  document.removeEventListener("mouseup", stopResize);
+  resizeHandleRef.value?.releasePointerCapture(pointerId.value);
   document.body.style.cursor = "";
   document.body.style.userSelect = "";
 }
@@ -707,8 +710,6 @@ onBeforeUnmount(() => {
   closeDetails(false);
   map.value?.remove();
   map.value = null;
-  document.removeEventListener("mousemove", handleResize);
-  document.removeEventListener("mouseup", stopResize);
 });
 </script>
 
@@ -903,9 +904,13 @@ onBeforeUnmount(() => {
 
     <div
       v-if="activeEvent"
+      ref="resizeHandleRef"
       class="event-panel-resize-handle"
       :style="{ right: `${eventPanelWidth}px` }"
-      @mousedown="startResize"
+      @pointerdown="startResize"
+      @pointermove="handleResize"
+      @pointerup="stopResize"
+      @pointercancel="stopResize"
     />
 
     <aside
