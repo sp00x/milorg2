@@ -259,7 +259,10 @@ function startResize(e: MouseEvent): void {
 }
 
 function handleResize(e: MouseEvent): void {
-  if (!isResizing.value) return;
+  if (!isResizing.value || e.buttons !== 1) {
+    stopResize();
+    return;
+  }
   const newWidth = window.innerWidth - e.clientX;
   eventPanelWidth.value = Math.max(320, newWidth);
 }
