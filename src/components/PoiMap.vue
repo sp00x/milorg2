@@ -27,8 +27,66 @@ const SOURCE_ID = "pois";
 const CLUSTERS_LAYER_ID = "poi-clusters";
 const CLUSTER_COUNT_LAYER_ID = "poi-cluster-count";
 const POINTS_LAYER_ID = "poi-points";
-const BASEMAP_STYLE =
+const DEFAULT_BASEMAP_STYLE = "monochrome";
+const BASEMAP_STYLE_STORAGE_KEY = "milorg2-map-style";
+const MONOCHROME_BASEMAP_STYLE =
   "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
+const COLOR_BASEMAP_STYLE =
+  "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json";
+const SATELLITE_BASEMAP_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    "esri-world-imagery": {
+      type: "raster",
+      tiles: [
+        "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      attribution:
+        "Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community",
+      maxzoom: 19,
+    },
+  },
+  layers: [
+    {
+      id: "satellite-imagery",
+      type: "raster",
+      source: "esri-world-imagery",
+      minzoom: 0,
+      maxzoom: 22,
+    },
+  ],
+};
+
+type BasemapStyleId = "monochrome" | "color" | "satellite";
+
+type BasemapStyleDefinition = {
+  id: BasemapStyleId;
+  label: string;
+  buttonLabel: string;
+  style: string | maplibregl.StyleSpecification;
+};
+
+const BASEMAP_STYLES: BasemapStyleDefinition[] = [
+  {
+    id: "monochrome",
+    label: "Monochrome",
+    buttonLabel: "Mono",
+    style: MONOCHROME_BASEMAP_STYLE,
+  },
+  {
+    id: "color",
+    label: "Color",
+    buttonLabel: "Color",
+    style: COLOR_BASEMAP_STYLE,
+  },
+  {
+    id: "satellite",
+    label: "Satellite",
+    buttonLabel: "Sat",
+    style: SATELLITE_BASEMAP_STYLE,
+  },
+];
 
 const mapElement = ref<HTMLDivElement | null>(null);
 const map = shallowRef<maplibregl.Map | null>(null);
@@ -48,8 +106,10 @@ const placeSearchQuery = ref("");
 const placeSearchResults = ref<NominatimSearchResult[]>([]);
 const placeSearchError = ref("");
 const isSearchingPlaces = ref(false);
+const activeBasemapStyleId = ref<BasemapStyleId>(getStoredBasemapStyleId());
 
 let placeSearchController: AbortController | null = null;
+let styleControlButton: HTMLButtonElement | null = null;
 
 let updateFrame = 0;
 
@@ -91,6 +151,9 @@ const filteredFeatures = computed(() =>
     return matchesOrganization && matchesDistrict;
   }),
 );
+const activeBasemapStyle = computed(
+  () => getBasemapStyleDefinition(activeBasemapStyleId.value),
+);
 
 type MapHashState = {
   center: [number, number];
@@ -115,6 +178,79 @@ type NominatimSearchResult = {
 
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 const MIN_PLACE_RESULT_ZOOM = 11;
+
+function getBasemapStyleDefinition(
+  styleId: BasemapStyleId,
+): BasemapStyleDefinition {
+  return (
+    BASEMAP_STYLES.find((style) => style.id === styleId) ?? BASEMAP_STYLES[0]
+  ) as BasemapStyleDefinition;
+}
+
+function isBasemapStyleId(value: string | null): value is BasemapStyleId {
+  return BASEMAP_STYLES.some((style) => style.id === value);
+}
+
+function getStoredBasemapStyleId(): BasemapStyleId {
+  const storedValue = window.localStorage.getItem(BASEMAP_STYLE_STORAGE_KEY);
+
+  return isBasemapStyleId(storedValue)
+    ? storedValue
+    : DEFAULT_BASEMAP_STYLE;
+}
+
+function setStoredBasemapStyleId(styleId: BasemapStyleId): void {
+  window.localStorage.setItem(BASEMAP_STYLE_STORAGE_KEY, styleId);
+}
+
+function getNextBasemapStyleId(currentStyleId: BasemapStyleId): BasemapStyleId {
+  const currentIndex = BASEMAP_STYLES.findIndex(
+    (style) => style.id === currentStyleId,
+  );
+  const nextIndex = (currentIndex + 1) % BASEMAP_STYLES.length;
+
+  return BASEMAP_STYLES[nextIndex]?.id ?? DEFAULT_BASEMAP_STYLE;
+}
+
+function syncStyleControlButton(): void {
+  if (!styleControlButton) {
+    return;
+  }
+
+  const currentStyle = activeBasemapStyle.value;
+  const nextStyleId = getNextBasemapStyleId(currentStyle.id);
+  const nextStyle = getBasemapStyleDefinition(nextStyleId);
+  const label = styleControlButton.querySelector(
+    ".map-style-cycle-label",
+  );
+
+  if (label) {
+    label.textContent = currentStyle.buttonLabel;
+  }
+
+  styleControlButton.dataset.style = currentStyle.id;
+  styleControlButton.setAttribute(
+    "aria-label",
+    `Switch basemap. Current: ${currentStyle.label}. Next: ${nextStyle.label}.`,
+  );
+  styleControlButton.title = `${currentStyle.label} basemap active. Click to switch to ${nextStyle.label}.`;
+}
+
+function setBasemapStyle(styleId: BasemapStyleId): void {
+  activeBasemapStyleId.value = styleId;
+  setStoredBasemapStyleId(styleId);
+  syncStyleControlButton();
+
+  if (!map.value) {
+    return;
+  }
+
+  map.value.setStyle(activeBasemapStyle.value.style);
+}
+
+function cycleBasemapStyle(): void {
+  setBasemapStyle(getNextBasemapStyleId(activeBasemapStyleId.value));
+}
 
 async function loadDataset(): Promise<void> {
   const response = await fetch(`${import.meta.env.BASE_URL}data.json`);
@@ -553,7 +689,7 @@ function initializeMap(): void {
 
   const instance = new maplibregl.Map({
     container: mapElement.value,
-    style: BASEMAP_STYLE,
+    style: getBasemapStyleDefinition(activeBasemapStyleId.value).style,
     ...(hashState
       ? {
           center: toLngLat(hashState.center),
@@ -568,78 +704,132 @@ function initializeMap(): void {
         }),
   });
 
+  let didApplyInitialViewState = false;
+
+  const ensurePoiLayers = (): void => {
+    if (!instance.getSource(SOURCE_ID)) {
+      instance.addSource(SOURCE_ID, {
+        type: "geojson",
+        data: asFeatureCollection([]),
+        cluster: true,
+        clusterRadius: 42,
+        clusterMaxZoom: 11,
+      });
+    }
+
+    if (!instance.getLayer(CLUSTERS_LAYER_ID)) {
+      instance.addLayer({
+        id: CLUSTERS_LAYER_ID,
+        type: "circle",
+        source: SOURCE_ID,
+        filter: ["has", "point_count"],
+        paint: {
+          "circle-color": "#24445c",
+          "circle-radius": ["step", ["get", "point_count"], 17, 10, 21, 25, 27],
+          "circle-stroke-color": "#f7f2e8",
+          "circle-stroke-width": 2,
+          "circle-opacity": 0.9,
+        },
+      });
+    }
+
+    if (!instance.getLayer(CLUSTER_COUNT_LAYER_ID)) {
+      instance.addLayer({
+        id: CLUSTER_COUNT_LAYER_ID,
+        type: "symbol",
+        source: SOURCE_ID,
+        filter: ["has", "point_count"],
+        layout: {
+          "text-field": ["get", "point_count_abbreviated"],
+          "text-size": 12,
+          "text-font": ["Arial Unicode MS Bold"],
+        },
+        paint: {
+          "text-color": "#fffdf7",
+        },
+      });
+    }
+
+    if (!instance.getLayer(POINTS_LAYER_ID)) {
+      instance.addLayer({
+        id: POINTS_LAYER_ID,
+        type: "circle",
+        source: SOURCE_ID,
+        filter: ["!", ["has", "point_count"]],
+        paint: {
+          "circle-radius": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            3,
+            4.5,
+            8,
+            8.5,
+            12,
+            11,
+          ],
+          "circle-color": ["coalesce", ["get", "color"], "#355c7d"],
+          "circle-stroke-color": ["coalesce", ["get", "strokeColor"], "#fffaf0"],
+          "circle-stroke-width": 1.5,
+          "circle-opacity": 0.9,
+        },
+      });
+    }
+
+    queueVisibleFeatureUpdate();
+
+    if (!didApplyInitialViewState) {
+      didApplyInitialViewState = true;
+      applyViewState();
+      writeUrlState();
+    }
+  };
+
+  class MapStyleControl implements maplibregl.IControl {
+    private container: HTMLDivElement | null = null;
+
+    onAdd(): HTMLElement {
+      const container = document.createElement("div");
+      const button = document.createElement("button");
+      const icon = document.createElement("span");
+      const label = document.createElement("span");
+
+      container.className = "maplibregl-ctrl maplibregl-ctrl-group";
+      button.type = "button";
+      button.className = "map-style-cycle";
+      button.addEventListener("click", cycleBasemapStyle);
+
+      icon.className = "map-style-cycle-icon";
+      icon.innerHTML =
+        '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M2.5 5.25 7 3l6 2.25L17.5 3v11.75L13 17l-6-2.25L2.5 17V5.25Zm1.5.93v8.59L6.25 13.7V5.07L4 6.18Zm3.75-1.11v8.63l4.5 1.69V6.76l-4.5-1.69Zm6 .01v8.61L16 12.58V3.98l-2.25 1.1Z" fill="currentColor"/></svg>';
+      label.className = "map-style-cycle-label";
+
+      button.append(icon, label);
+      container.append(button);
+
+      this.container = container;
+      styleControlButton = button;
+      syncStyleControlButton();
+
+      return container;
+    }
+
+    onRemove(): void {
+      styleControlButton?.removeEventListener("click", cycleBasemapStyle);
+      styleControlButton = null;
+      this.container?.remove();
+      this.container = null;
+    }
+  }
+
   instance.addControl(new maplibregl.NavigationControl(), "top-right");
+  instance.addControl(new MapStyleControl(), "top-right");
   instance.addControl(
     new maplibregl.ScaleControl({ maxWidth: 120, unit: "metric" }),
     "bottom-right",
   );
 
-  instance.on("load", () => {
-    instance.addSource(SOURCE_ID, {
-      type: "geojson",
-      data: asFeatureCollection([]),
-      cluster: true,
-      clusterRadius: 42,
-      clusterMaxZoom: 11,
-    });
-
-    instance.addLayer({
-      id: CLUSTERS_LAYER_ID,
-      type: "circle",
-      source: SOURCE_ID,
-      filter: ["has", "point_count"],
-      paint: {
-        "circle-color": "#24445c",
-        "circle-radius": ["step", ["get", "point_count"], 17, 10, 21, 25, 27],
-        "circle-stroke-color": "#f7f2e8",
-        "circle-stroke-width": 2,
-        "circle-opacity": 0.9,
-      },
-    });
-
-    instance.addLayer({
-      id: CLUSTER_COUNT_LAYER_ID,
-      type: "symbol",
-      source: SOURCE_ID,
-      filter: ["has", "point_count"],
-      layout: {
-        "text-field": ["get", "point_count_abbreviated"],
-        "text-size": 12,
-        "text-font": ["Arial Unicode MS Bold"],
-      },
-      paint: {
-        "text-color": "#fffdf7",
-      },
-    });
-
-    instance.addLayer({
-      id: POINTS_LAYER_ID,
-      type: "circle",
-      source: SOURCE_ID,
-      filter: ["!", ["has", "point_count"]],
-      paint: {
-        "circle-radius": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          3,
-          4.5,
-          8,
-          8.5,
-          12,
-          11,
-        ],
-        "circle-color": ["coalesce", ["get", "color"], "#355c7d"],
-        "circle-stroke-color": ["coalesce", ["get", "strokeColor"], "#fffaf0"],
-        "circle-stroke-width": 1.5,
-        "circle-opacity": 0.9,
-      },
-    });
-
-    queueVisibleFeatureUpdate();
-    applyViewState();
-    writeUrlState();
-  });
+  instance.on("style.load", ensurePoiLayers);
 
   instance.on("moveend", () => {
     queueVisibleFeatureUpdate();
@@ -769,6 +959,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(updateFrame);
   placeSearchController?.abort();
   closeDetails(false);
+  styleControlButton = null;
   map.value?.remove();
   map.value = null;
 });
@@ -1550,6 +1741,37 @@ onBeforeUnmount(() => {
 
 :global(.maplibregl-popup-tip) {
   border-top-color: rgba(255, 252, 246, 0.98);
+}
+
+:global(.map-style-cycle) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 4.5rem;
+  padding: 0 0.6rem;
+  color: #24445c;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+:global(.map-style-cycle-icon) {
+  display: inline-flex;
+  width: 1rem;
+  height: 1rem;
+}
+
+:global(.map-style-cycle-icon svg) {
+  width: 100%;
+  height: 100%;
+}
+
+:global(.map-style-cycle-label) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
 }
 
 :global(.popup-card) {
