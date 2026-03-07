@@ -89,6 +89,7 @@ const mapElement = ref<HTMLDivElement | null>(null);
 const map = shallowRef<maplibregl.Map | null>(null);
 const selectedFeature = ref<PoiFeature | null>(null);
 const popup = shallowRef<maplibregl.Popup | null>(null);
+const hoverPopup = shallowRef<maplibregl.Popup | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 const allFeatures = ref<PoiFeature[]>([]);
@@ -453,6 +454,11 @@ function closeDetails(updateUrl = true): void {
   }
 }
 
+function closeHoverPopup(): void {
+  hoverPopup.value?.remove();
+  hoverPopup.value = null;
+}
+
 function openEvent(event: PoiEvent): void {
   activeEvent.value = event;
   writeUrlState();
@@ -647,6 +653,7 @@ function openFeaturePopup(feature: PoiFeature): void {
     return;
   }
 
+  closeHoverPopup();
   selectedFeature.value = feature;
   activeEvent.value = null;
   popup.value?.remove();
@@ -674,6 +681,33 @@ function openFeaturePopup(feature: PoiFeature): void {
     .addTo(currentMap);
 
   writeUrlState();
+}
+
+function showFeatureHoverPopup(
+  feature: PoiFeature,
+  lngLat: maplibregl.LngLatLike,
+): void {
+  const currentMap = map.value;
+  if (!currentMap) {
+    return;
+  }
+
+  if (!hoverPopup.value) {
+    hoverPopup.value = new maplibregl.Popup({
+      anchor: "bottom",
+      className: "poi-hover-popup",
+      closeButton: false,
+      closeOnClick: false,
+      closeOnMove: false,
+      maxWidth: "240px",
+      offset: 14,
+    });
+  }
+
+  hoverPopup.value
+    .setLngLat(lngLat)
+    .setText(feature.properties.title)
+    .addTo(currentMap);
 }
 
 function findFeatureById(id: string | number | undefined): PoiFeature | null {
@@ -1028,8 +1062,21 @@ function initializeMap(): void {
   instance.on("mouseenter", POINTS_LAYER_ID, () => {
     instance.getCanvas().style.cursor = "pointer";
   });
+  instance.on("mousemove", POINTS_LAYER_ID, (event) => {
+    const hoveredFeature = event.features?.[0];
+    const featureId =
+      hoveredFeature?.properties?.featureId ?? hoveredFeature?.id;
+    const feature = findFeatureById(featureId);
+    if (!feature) {
+      closeHoverPopup();
+      return;
+    }
+
+    showFeatureHoverPopup(feature, event.lngLat);
+  });
   instance.on("mouseleave", POINTS_LAYER_ID, () => {
     instance.getCanvas().style.cursor = "";
+    closeHoverPopup();
   });
 
   instance.on("click", (event) => {
@@ -1112,6 +1159,7 @@ watch(isStyleMenuOpen, () => {
 onBeforeUnmount(() => {
   cancelAnimationFrame(updateFrame);
   placeSearchController?.abort();
+  closeHoverPopup();
   closeDetails(false);
   styleMenuButton = null;
   styleMenuPanel = null;
@@ -2001,6 +2049,21 @@ onBeforeUnmount(() => {
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+}
+
+:global(.poi-hover-popup .maplibregl-popup-content) {
+  padding: 0.45rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(27, 36, 48, 0.92);
+  color: #fffaf0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.2;
+  box-shadow: 0 10px 22px rgba(27, 36, 48, 0.22);
+}
+
+:global(.poi-hover-popup .maplibregl-popup-tip) {
+  border-top-color: rgba(27, 36, 48, 0.92);
 }
 
 @media (max-width: 900px) {
