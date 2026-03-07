@@ -42,6 +42,12 @@ const selectedDistrict = ref("");
 const activeEvent = ref<PoiEvent | null>(null);
 const eventPanelWidth = ref(50);
 const isResizingEventPanel = ref(false);
+const placeSearchQuery = ref("");
+const placeSearchResults = ref<NominatimSearchResult[]>([]);
+const placeSearchError = ref("");
+const isSearchingPlaces = ref(false);
+
+let placeSearchController: AbortController | null = null;
 
 let updateFrame = 0;
 
@@ -96,6 +102,18 @@ type ViewState = {
   eventSlug: string | null;
   poiId: string | null;
 };
+
+type NominatimSearchResult = {
+  place_id: number;
+  display_name: string;
+  lat: string;
+  lon: string;
+  boundingbox?: [string, string, string, string];
+  type?: string;
+};
+
+const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
+const MIN_PLACE_RESULT_ZOOM = 11;
 
 async function loadDataset(): Promise<void> {
   const response = await fetch(`${import.meta.env.BASE_URL}data.json`);
@@ -275,6 +293,109 @@ function formatEventDate(date: string): string {
 
 function formatList(values: string[]): string {
   return values.length ? values.join(", ") : "None";
+}
+
+async function searchPlaces(): Promise<void> {
+  const query = placeSearchQuery.value.trim();
+  placeSearchError.value = "";
+
+  if (!query) {
+    placeSearchResults.value = [];
+    return;
+  }
+
+  placeSearchController?.abort();
+  const controller = new AbortController();
+  placeSearchController = controller;
+  isSearchingPlaces.value = true;
+
+  try {
+    const searchUrl = new URL(NOMINATIM_SEARCH_URL);
+    searchUrl.searchParams.set("format", "jsonv2");
+    searchUrl.searchParams.set("limit", "6");
+    searchUrl.searchParams.set("q", query);
+
+    const response = await fetch(searchUrl, {
+      headers: {
+        Accept: "application/json",
+      },
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`Place search failed (${response.status})`);
+    }
+
+    placeSearchResults.value =
+      ((await response.json()) as NominatimSearchResult[]) ?? [];
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      return;
+    }
+
+    placeSearchResults.value = [];
+    placeSearchError.value =
+      error instanceof Error ? error.message : "Unable to search for places.";
+  } finally {
+    if (placeSearchController === controller) {
+      placeSearchController = null;
+      isSearchingPlaces.value = false;
+    }
+  }
+}
+
+function parseSearchBounds(
+  result: NominatimSearchResult,
+): maplibregl.LngLatBoundsLike | null {
+  const [southText = "", northText = "", westText = "", eastText = ""] =
+    result.boundingbox ?? [];
+  const south = Number.parseFloat(southText);
+  const north = Number.parseFloat(northText);
+  const west = Number.parseFloat(westText);
+  const east = Number.parseFloat(eastText);
+
+  if (
+    !Number.isFinite(south) ||
+    !Number.isFinite(north) ||
+    !Number.isFinite(west) ||
+    !Number.isFinite(east)
+  ) {
+    return null;
+  }
+
+  return [west, south, east, north];
+}
+
+function goToSearchResult(result: NominatimSearchResult): void {
+  const currentMap = map.value;
+  if (!currentMap) {
+    return;
+  }
+
+  const lng = Number.parseFloat(result.lon);
+  const lat = Number.parseFloat(result.lat);
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+    return;
+  }
+
+  const currentZoom = currentMap.getZoom();
+  const targetZoom = Math.max(currentZoom, MIN_PLACE_RESULT_ZOOM);
+  const searchBounds = parseSearchBounds(result);
+
+  if (currentZoom >= MIN_PLACE_RESULT_ZOOM && searchBounds) {
+    currentMap.fitBounds(searchBounds, {
+      duration: 800,
+      maxZoom: currentZoom,
+      padding: 72,
+    });
+    return;
+  }
+
+  currentMap.easeTo({
+    center: toLngLat([lng, lat]),
+    zoom: targetZoom,
+    duration: 800,
+  });
 }
 
 function openFeaturePopup(feature: PoiFeature): void {
@@ -574,11 +695,24 @@ watch(
   },
 );
 
+watch(placeSearchQuery, (nextQuery) => {
+  if (nextQuery.trim()) {
+    return;
+  }
+
+  placeSearchController?.abort();
+  placeSearchController = null;
+  isSearchingPlaces.value = false;
+  placeSearchResults.value = [];
+  placeSearchError.value = "";
+});
+
 onBeforeUnmount(() => {
   window.removeEventListener("mousemove", handlePointerMove);
   window.removeEventListener("mouseup", stopEventPanelResize);
   stopEventPanelResize();
   cancelAnimationFrame(updateFrame);
+  placeSearchController?.abort();
   closeDetails(false);
   map.value?.remove();
   map.value = null;
@@ -702,6 +836,73 @@ onBeforeUnmount(() => {
 
     <main class="map-panel">
       <div ref="mapElement" class="map-canvas" />
+      <section class="map-search-panel">
+        <form class="map-search-form" @submit.prevent="searchPlaces">
+          <label class="map-search-field">
+            <span>Search place names</span>
+            <div class="map-search-input-row">
+              <input
+                v-model="placeSearchQuery"
+                type="search"
+                name="place-search"
+                placeholder="Try Oslo, Trondheim, Narvik..."
+                autocomplete="off"
+              />
+              <button type="submit" :disabled="isSearchingPlaces">
+                <span class="sr-only">
+                  {{ isSearchingPlaces ? "Searching for places" : "Search for place" }}
+                </span>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  class="map-search-button-icon"
+                >
+                  <path
+                    d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13Zm0 0l0 0m5.1 11.6L20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="1.8"
+                  />
+                </svg>
+              </button>
+            </div>
+          </label>
+        </form>
+
+        <p v-if="placeSearchError" class="map-search-status error-text">
+          {{ placeSearchError }}
+        </p>
+        <p
+          v-else-if="!placeSearchResults.length && placeSearchQuery.trim() && !isSearchingPlaces"
+          class="map-search-status"
+        >
+          No places matched that search.
+        </p>
+
+        <ul v-if="placeSearchResults.length" class="map-search-results">
+          <li
+            v-for="result in placeSearchResults"
+            :key="result.place_id"
+            class="map-search-result"
+          >
+            <div>
+              <p class="map-search-result-name">{{ result.display_name }}</p>
+              <p v-if="result.type" class="map-search-result-type">
+                {{ result.type }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="map-search-go"
+              @click="goToSearchResult(result)"
+            >
+              Go to map
+            </button>
+          </li>
+        </ul>
+      </section>
       <div v-if="loading || loadError" class="map-overlay">
         <p>{{ loadError || "Preparing map…" }}</p>
       </div>
@@ -1093,6 +1294,148 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
+.map-search-panel {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  z-index: 2;
+  display: grid;
+  gap: 0.65rem;
+  width: min(26rem, calc(100% - 2rem));
+  padding: 0.9rem;
+  border: 1px solid rgba(36, 68, 92, 0.14);
+  border-radius: 18px;
+  background: rgba(255, 251, 244, 0.92);
+  box-shadow: 0 14px 30px rgba(27, 36, 48, 0.14);
+  backdrop-filter: blur(12px);
+}
+
+.map-search-form,
+.map-search-field {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.map-search-field span {
+  color: #7b5b3d;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.map-search-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6rem;
+}
+
+.map-search-input-row input,
+.map-search-input-row button,
+.map-search-go {
+  min-height: 2.8rem;
+  border-radius: 14px;
+}
+
+.map-search-input-row input {
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid rgba(36, 68, 92, 0.14);
+  background: rgba(255, 255, 255, 0.92);
+  color: #12202d;
+}
+
+.map-search-input-row button,
+.map-search-go {
+  padding: 0.7rem 1rem;
+  border: 1px solid rgba(36, 68, 92, 0.18);
+  background: #24445c;
+  color: #fffaf0;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.map-search-input-row button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.map-search-input-row button {
+  display: none;
+  place-items: center;
+  min-width: 2.8rem;
+  padding: 0.7rem;
+}
+
+.map-search-button-icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.map-search-status {
+  margin: 0;
+  color: #41505f;
+  font-size: 0.92rem;
+}
+
+.map-search-results {
+  display: grid;
+  gap: 0.6rem;
+  max-height: min(20rem, 45vh);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.map-search-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.8rem;
+  align-items: start;
+  padding: 0.8rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(36, 68, 92, 0.1);
+}
+
+.map-search-result-name,
+.map-search-result-type {
+  margin: 0;
+}
+
+.map-search-result-name {
+  color: #12202d;
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+.map-search-result-type {
+  margin-top: 0.25rem;
+  color: #7b5b3d;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.map-search-go {
+  align-self: center;
+  white-space: nowrap;
+}
+
 .map-canvas {
   position: absolute;
   inset: 0;
@@ -1167,6 +1510,26 @@ onBeforeUnmount(() => {
 
   .map-panel {
     min-height: 65vh;
+  }
+
+  .map-search-panel {
+    top: 0.75rem;
+    left: 0.75rem;
+    width: min(30rem, calc(100% - 1.5rem));
+    padding: 0.8rem;
+  }
+
+  .map-search-input-row,
+  .map-search-result {
+    grid-template-columns: 1fr;
+  }
+
+  .map-search-input-row button {
+    display: inline-grid;
+  }
+
+  .map-search-go {
+    width: 100%;
   }
 
   .event-panel {
