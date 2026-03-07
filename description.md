@@ -14,7 +14,8 @@ This project is a Vue 3 + TypeScript application built with Vite and `pnpm`. It 
 
 ## Data Loading
 
-- The dataset is served at runtime from `public/data.json`.
+- The runtime dataset URL is read from `public/config.json`.
+- `public/config.json` defaults to a Sanity API dataset URL and can be pointed back to `public/data.json` if needed.
 - The original source file remains at the repository root as `data.json`.
 - The application reads the dataset from the top-level `result` array.
 - Invalid coordinates are filtered out before features are added to the map.

@@ -178,8 +178,32 @@ type NominatimSearchResult = {
   type?: string;
 };
 
+type RuntimeConfig = {
+  dataUrl?: string;
+};
+
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 const MIN_PLACE_RESULT_ZOOM = 11;
+
+function getDefaultDataUrl(): string {
+  return new URL(`${import.meta.env.BASE_URL}data.json`, window.location.href)
+    .toString();
+}
+
+async function loadRuntimeConfig(): Promise<RuntimeConfig> {
+  const configUrl = `${import.meta.env.BASE_URL}config.json`;
+  const response = await fetch(configUrl);
+
+  if (!response.ok) {
+    if (response.status === 404) {
+      return { dataUrl: getDefaultDataUrl() };
+    }
+
+    throw new Error(`Unable to load config.json (${response.status})`);
+  }
+
+  return (await response.json()) as RuntimeConfig;
+}
 
 function getBasemapStyleDefinition(
   styleId: BasemapStyleId,
@@ -284,9 +308,12 @@ function togglePlaceSearchPanel(): void {
 }
 
 async function loadDataset(): Promise<void> {
-  const response = await fetch(`${import.meta.env.BASE_URL}data.json`);
+  const config = await loadRuntimeConfig();
+  const dataUrl = config.dataUrl?.trim() || getDefaultDataUrl();
+  const response = await fetch(dataUrl);
+
   if (!response.ok) {
-    throw new Error(`Unable to load data.json (${response.status})`);
+    throw new Error(`Unable to load dataset (${response.status})`);
   }
 
   const dataset = (await response.json()) as PoiDataset;
