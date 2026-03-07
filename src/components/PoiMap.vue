@@ -154,8 +154,8 @@ const filteredFeatures = computed(() =>
     return matchesOrganization && matchesDistrict;
   }),
 );
-const activeBasemapStyle = computed(
-  () => getBasemapStyleDefinition(activeBasemapStyleId.value),
+const activeBasemapStyle = computed(() =>
+  getBasemapStyleDefinition(activeBasemapStyleId.value),
 );
 
 type MapHashState = {
@@ -187,8 +187,10 @@ const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 const MIN_PLACE_RESULT_ZOOM = 11;
 
 function getDefaultDataUrl(): string {
-  return new URL(`${import.meta.env.BASE_URL}data.json`, window.location.href)
-    .toString();
+  return new URL(
+    `${import.meta.env.BASE_URL}data.json`,
+    window.location.href,
+  ).toString();
 }
 
 async function loadRuntimeConfig(): Promise<RuntimeConfig> {
@@ -209,9 +211,8 @@ async function loadRuntimeConfig(): Promise<RuntimeConfig> {
 function getBasemapStyleDefinition(
   styleId: BasemapStyleId,
 ): BasemapStyleDefinition {
-  return (
-    BASEMAP_STYLES.find((style) => style.id === styleId) ?? BASEMAP_STYLES[0]
-  ) as BasemapStyleDefinition;
+  return (BASEMAP_STYLES.find((style) => style.id === styleId) ??
+    BASEMAP_STYLES[0]) as BasemapStyleDefinition;
 }
 
 function isBasemapStyleId(value: string | null): value is BasemapStyleId {
@@ -221,9 +222,7 @@ function isBasemapStyleId(value: string | null): value is BasemapStyleId {
 function getStoredBasemapStyleId(): BasemapStyleId {
   const storedValue = window.localStorage.getItem(BASEMAP_STYLE_STORAGE_KEY);
 
-  return isBasemapStyleId(storedValue)
-    ? storedValue
-    : DEFAULT_BASEMAP_STYLE;
+  return isBasemapStyleId(storedValue) ? storedValue : DEFAULT_BASEMAP_STYLE;
 }
 
 function setStoredBasemapStyleId(styleId: BasemapStyleId): void {
@@ -253,9 +252,8 @@ function syncStyleMenuControl(): void {
   styleMenuButton.title = `Basemap: ${currentStyle.label}`;
   styleMenuPanel.hidden = !isStyleMenuOpen.value;
 
-  const optionButtons = styleMenuPanel.querySelectorAll<HTMLButtonElement>(
-    ".map-style-option",
-  );
+  const optionButtons =
+    styleMenuPanel.querySelectorAll<HTMLButtonElement>(".map-style-option");
 
   optionButtons.forEach((button) => {
     const isActive = button.dataset.style === currentStyle.id;
@@ -273,9 +271,7 @@ function syncSearchToggleButton(): void {
   searchToggleButton.dataset.open = isPlaceSearchOpen.value ? "true" : "false";
   searchToggleButton.setAttribute(
     "aria-label",
-    isPlaceSearchOpen.value
-      ? "Hide place search"
-      : "Show place search",
+    isPlaceSearchOpen.value ? "Hide place search" : "Show place search",
   );
   searchToggleButton.setAttribute(
     "aria-pressed",
@@ -735,7 +731,9 @@ function findFeatureByEventSlug(eventSlug: string): PoiFeature | null {
 }
 
 function applyViewState(): void {
-  const { poiId, eventSlug, organization, district } = parseViewState(window.location.search);
+  const { poiId, eventSlug, organization, district } = parseViewState(
+    window.location.search,
+  );
 
   if (organization && organizationOptions.value.includes(organization)) {
     selectedOrganization.value = organization;
@@ -757,7 +755,8 @@ function applyViewState(): void {
   openFeaturePopup(feature);
 
   const event = eventSlug
-    ? feature.properties.events.find((entry) => entry.slug === eventSlug) ?? null
+    ? (feature.properties.events.find((entry) => entry.slug === eventSlug) ??
+      null)
     : null;
   if (event) {
     activeEvent.value = event;
@@ -861,7 +860,11 @@ function initializeMap(): void {
             11,
           ],
           "circle-color": ["coalesce", ["get", "color"], "#355c7d"],
-          "circle-stroke-color": ["coalesce", ["get", "strokeColor"], "#fffaf0"],
+          "circle-stroke-color": [
+            "coalesce",
+            ["get", "strokeColor"],
+            "#fffaf0",
+          ],
           "circle-stroke-width": 1.5,
           "circle-opacity": 0.9,
         },
@@ -1289,19 +1292,22 @@ onBeforeUnmount(() => {
       <section v-show="isPlaceSearchOpen" class="map-search-panel">
         <form class="map-search-form" @submit.prevent="searchPlaces">
           <label class="map-search-field">
-            <span>Search place names</span>
             <div class="map-search-input-row">
               <input
                 ref="placeSearchInput"
                 v-model="placeSearchQuery"
                 type="search"
                 name="place-search"
-                placeholder="Try Oslo, Trondheim, Narvik..."
+                placeholder="Search by place name.."
                 autocomplete="off"
               />
               <button type="submit" :disabled="isSearchingPlaces">
                 <span class="sr-only">
-                  {{ isSearchingPlaces ? "Searching for places" : "Search for place" }}
+                  {{
+                    isSearchingPlaces
+                      ? "Searching for places"
+                      : "Search for place"
+                  }}
                 </span>
                 <svg
                   aria-hidden="true"
@@ -1326,7 +1332,11 @@ onBeforeUnmount(() => {
           {{ placeSearchError }}
         </p>
         <p
-          v-else-if="!placeSearchResults.length && placeSearchQuery.trim() && !isSearchingPlaces"
+          v-else-if="
+            !placeSearchResults.length &&
+            placeSearchQuery.trim() &&
+            !isSearchingPlaces
+          "
           class="map-search-status"
         >
           No places matched that search.
@@ -1385,7 +1395,6 @@ onBeforeUnmount(() => {
       class="event-panel"
       :style="{ width: `${eventPanelWidth}px` }"
     >
-
       <div class="event-panel-header">
         <div>
           <p class="eyebrow">Event</p>
