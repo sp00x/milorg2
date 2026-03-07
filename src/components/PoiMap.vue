@@ -232,7 +232,7 @@ type NominatimSearchResult = {
 };
 
 type RuntimeConfig = {
-  dataUrl?: string;
+  locationsDataUrl?: string;
 };
 
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
@@ -257,7 +257,7 @@ async function loadRuntimeConfig(): Promise<RuntimeConfig> {
 
   if (!response.ok) {
     if (response.status === 404) {
-      return { dataUrl: getDefaultDataUrl() };
+      return { locationsDataUrl: getDefaultDataUrl() };
     }
 
     throw new Error(`Unable to load config.json (${response.status})`);
@@ -364,8 +364,9 @@ function togglePlaceSearchPanel(): void {
 
 async function loadDataset(): Promise<void> {
   const config = await loadRuntimeConfig();
-  const dataUrl = config.dataUrl?.trim() || getDefaultDataUrl();
-  const response = await fetch(dataUrl);
+  const locationsDataUrl =
+    config.locationsDataUrl?.trim() || getDefaultDataUrl();
+  const response = await fetch(locationsDataUrl);
 
   if (!response.ok) {
     throw new Error(`Unable to load dataset (${response.status})`);
@@ -1382,9 +1383,17 @@ onBeforeUnmount(() => {
                   v-for="event in selectedFeature.properties.events"
                   :key="event.slug"
                 >
-                  <td><span class="date-text">{{ formatEventDate(event.date) }}</span></td>
                   <td>
-                    <a href="#" class="event-title-link" @click.prevent="openEvent(event)">
+                    <span class="date-text">{{
+                      formatEventDate(event.date)
+                    }}</span>
+                  </td>
+                  <td>
+                    <a
+                      href="#"
+                      class="event-title-link"
+                      @click.prevent="openEvent(event)"
+                    >
                       {{ event.title }}
                     </a>
                   </td>
@@ -1516,7 +1525,11 @@ onBeforeUnmount(() => {
         <div>
           <p class="eyebrow">Hendelse</p>
           <h2>{{ activeEvent.title }}</h2>
-          <p class="status-text"><span class="date-text">{{ formatEventDate(activeEvent.date) }}</span></p>
+          <p class="status-text">
+            <span class="date-text">{{
+              formatEventDate(activeEvent.date)
+            }}</span>
+          </p>
         </div>
         <div class="event-panel-actions">
           <a
