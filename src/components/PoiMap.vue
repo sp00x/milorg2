@@ -582,16 +582,20 @@ function stopInfoResize(): void {
 }
 
 function formatEventDate(date: string): string {
+  const isoDateMatch = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDateMatch) {
+    const year = isoDateMatch[1]!;
+    const month = isoDateMatch[2]!;
+    const day = isoDateMatch[3]!;
+    return `${Number(day)}/${Number(month)}-${year.slice(-2)}`;
+  }
+
   const parsed = new Date(date);
   if (Number.isNaN(parsed.getTime())) {
     return date;
   }
 
-  return new Intl.DateTimeFormat("nb-NO", {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-  }).format(parsed);
+  return `${parsed.getDate()}/${parsed.getMonth() + 1}-${String(parsed.getFullYear()).slice(-2)}`;
 }
 
 function formatList(values: string[]): string {
@@ -1371,7 +1375,6 @@ onBeforeUnmount(() => {
                 <tr>
                   <th>Dato</th>
                   <th>Tittel</th>
-                  <th>Åpne</th>
                 </tr>
               </thead>
               <tbody>
@@ -1379,16 +1382,11 @@ onBeforeUnmount(() => {
                   v-for="event in selectedFeature.properties.events"
                   :key="event.slug"
                 >
-                  <td>{{ formatEventDate(event.date) }}</td>
-                  <td>{{ event.title }}</td>
+                  <td><span class="date-text">{{ formatEventDate(event.date) }}</span></td>
                   <td>
-                    <button
-                      type="button"
-                      class="event-link"
-                      @click="openEvent(event)"
-                    >
-                      Åpne
-                    </button>
+                    <a href="#" class="event-title-link" @click.prevent="openEvent(event)">
+                      {{ event.title }}
+                    </a>
                   </td>
                 </tr>
               </tbody>
@@ -1518,7 +1516,7 @@ onBeforeUnmount(() => {
         <div>
           <p class="eyebrow">Hendelse</p>
           <h2>{{ activeEvent.title }}</h2>
-          <p class="status-text">{{ formatEventDate(activeEvent.date) }}</p>
+          <p class="status-text"><span class="date-text">{{ formatEventDate(activeEvent.date) }}</span></p>
         </div>
         <div class="event-panel-actions">
           <a
@@ -1805,6 +1803,10 @@ onBeforeUnmount(() => {
   vertical-align: top;
 }
 
+.date-text {
+  white-space: nowrap;
+}
+
 .event-table thead {
   background: rgba(36, 68, 92, 0.08);
 }
@@ -1813,7 +1815,6 @@ onBeforeUnmount(() => {
   border-top: 1px solid rgba(36, 68, 92, 0.08);
 }
 
-.event-link,
 .close-panel-button {
   border: 1px solid rgba(36, 68, 92, 0.18);
   border-radius: 999px;
@@ -1822,10 +1823,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.event-link {
-  padding: 0.45rem 0.8rem;
-  font-size: 0.88rem;
+.event-title-link {
+  color: #24445c;
   font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.14em;
 }
 
 .event-panel-resize-handle {
