@@ -95,6 +95,7 @@ const loadError = ref("");
 const allFeatures = ref<PoiFeature[]>([]);
 const selectedOrganization = ref("");
 const selectedDistrict = ref("");
+const featureFilterQuery = ref("");
 const activeEvent = ref<PoiEvent | null>(null);
 const eventPanelWidth = ref(Math.round(window.innerWidth * 0.35));
 const infoPanelWidth = ref(Math.round(window.innerWidth * 0.2));
@@ -154,6 +155,48 @@ const filteredFeatures = computed(() =>
     return matchesOrganization && matchesDistrict;
   }),
 );
+const filterMatches = computed<FilterMatch[]>(() => {
+  const query = normalizeSearchText(featureFilterQuery.value);
+  if (!query) {
+    return [];
+  }
+
+  const matches: FilterMatch[] = [];
+
+  for (const feature of filteredFeatures.value) {
+    if (normalizeSearchText(feature.properties.title).includes(query)) {
+      matches.push({
+        id: `poi:${feature.properties.featureId}`,
+        feature,
+        kind: "poi",
+        label: feature.properties.title,
+        meta: feature.properties.slug,
+        event: null,
+      });
+    }
+
+    for (const event of feature.properties.events) {
+      if (!normalizeSearchText(event.title).includes(query)) {
+        continue;
+      }
+
+      matches.push({
+        id: `event:${event.slug}`,
+        feature,
+        kind: "event",
+        label: event.title,
+        meta: feature.properties.title,
+        event,
+      });
+    }
+
+    if (matches.length >= FILTER_RESULT_LIMIT) {
+      break;
+    }
+  }
+
+  return matches.slice(0, FILTER_RESULT_LIMIT);
+});
 const activeBasemapStyle = computed(() =>
   getBasemapStyleDefinition(activeBasemapStyleId.value),
 );
@@ -168,6 +211,15 @@ type ViewState = {
   poiId: string | null;
   organization: string | null;
   district: string | null;
+};
+
+type FilterMatch = {
+  id: string;
+  feature: PoiFeature;
+  kind: "poi" | "event";
+  label: string;
+  meta: string;
+  event: PoiEvent | null;
 };
 
 type NominatimSearchResult = {
@@ -185,6 +237,12 @@ type RuntimeConfig = {
 
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 const MIN_PLACE_RESULT_ZOOM = 11;
+const MIN_FILTER_RESULT_ZOOM = 13;
+const FILTER_RESULT_LIMIT = 20;
+
+function normalizeSearchText(value: string): string {
+  return value.trim().toLocaleLowerCase();
+}
 
 function getDefaultDataUrl(): string {
   return new URL(
@@ -641,6 +699,33 @@ function goToSearchResult(result: NominatimSearchResult): void {
     zoom: targetZoom,
     duration: 800,
   });
+}
+
+function focusFeature(feature: PoiFeature): void {
+  const currentMap = map.value;
+
+  openFeaturePopup(feature);
+
+  if (!currentMap) {
+    return;
+  }
+
+  currentMap.easeTo({
+    center: toLngLat(feature.geometry.coordinates),
+    zoom: Math.max(currentMap.getZoom(), MIN_FILTER_RESULT_ZOOM),
+    duration: 800,
+  });
+}
+
+function openFilterMatch(match: FilterMatch): void {
+  focusFeature(match.feature);
+
+  if (match.kind !== "event") {
+    return;
+  }
+
+  activeEvent.value = match.event;
+  writeUrlState();
 }
 
 function openFeaturePopup(feature: PoiFeature): void {
@@ -1207,6 +1292,35 @@ onBeforeUnmount(() => {
               </option>
             </select>
           </label>
+
+          <label class="filter-field">
+            <input
+              v-model="featureFilterQuery"
+              type="search"
+              placeholder="Filter.."
+              spellcheck="false"
+            />
+          </label>
+        </div>
+        <div v-if="featureFilterQuery.trim()" class="filter-results-card">
+          <p v-if="filterMatches.length" class="filter-results-label">
+            Showing the first {{ filterMatches.length }} matches
+          </p>
+          <p v-else class="status-text">No POIs or events matched that name.</p>
+
+          <ul v-if="filterMatches.length" class="filter-results-list">
+            <li v-for="match in filterMatches" :key="match.id">
+              <button
+                type="button"
+                class="filter-result-button"
+                @click="openFilterMatch(match)"
+              >
+                <span class="filter-result-kind">{{ match.kind }}</span>
+                <strong>{{ match.label }}</strong>
+                <span class="filter-result-meta">{{ match.meta }}</span>
+              </button>
+            </li>
+          </ul>
         </div>
         <p v-if="loading" class="status-text">Loading dataset...</p>
         <p v-else-if="loadError" class="status-text error-text">
@@ -1509,7 +1623,8 @@ onBeforeUnmount(() => {
   text-transform: uppercase;
 }
 
-.filter-field select {
+.filter-field select,
+.filter-field input {
   width: 100%;
   min-height: 2.8rem;
   padding: 0.7rem 0.9rem;
@@ -1517,11 +1632,73 @@ onBeforeUnmount(() => {
   border-radius: 14px;
   background: rgba(255, 252, 246, 0.88);
   color: #12202d;
+  font: inherit;
 }
 
-.filter-field select:focus {
+.filter-field select:focus,
+.filter-field input:focus {
   outline: 2px solid rgba(36, 68, 92, 0.2);
   outline-offset: 2px;
+}
+
+.filter-results-card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.85rem 0.9rem;
+  border: 1px solid rgba(36, 68, 92, 0.1);
+  border-radius: 16px;
+  background: rgba(255, 252, 246, 0.72);
+}
+
+.filter-results-label {
+  margin: 0;
+  color: #7b5b3d;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.filter-results-list {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filter-result-button {
+  width: 100%;
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.75rem 0.8rem;
+  border: 1px solid rgba(36, 68, 92, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 250, 240, 0.96);
+  color: #12202d;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-result-button strong {
+  font-size: 0.96rem;
+}
+
+.filter-result-button:hover,
+.filter-result-button:focus-visible {
+  border-color: rgba(36, 68, 92, 0.28);
+  transform: translateY(-1px);
+}
+
+.filter-result-kind,
+.filter-result-meta {
+  color: #566372;
+  font-size: 0.78rem;
+}
+
+.filter-result-kind {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 .eyebrow {
