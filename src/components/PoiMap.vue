@@ -41,7 +41,9 @@ const selectedOrganization = ref("");
 const selectedDistrict = ref("");
 const activeEvent = ref<PoiEvent | null>(null);
 const eventPanelWidth = ref(Math.round(window.innerWidth * 0.35));
+const infoPanelWidth = ref(Math.round(window.innerWidth * 0.2));
 const isResizing = ref(false);
+const isResizingInfo = ref(false);
 const placeSearchQuery = ref("");
 const placeSearchResults = ref<NominatimSearchResult[]>([]);
 const placeSearchError = ref("");
@@ -292,6 +294,35 @@ function stopResize(): void {
   if (!isResizing.value) return;
   isResizing.value = false;
   resizeHandleRef.value?.releasePointerCapture(pointerId.value);
+  document.body.style.cursor = "";
+  document.body.style.userSelect = "";
+}
+
+const infoResizeHandleRef = ref<HTMLDivElement | null>(null);
+const infoPointerId = ref<number>(0);
+
+function startInfoResize(e: PointerEvent): void {
+  e.preventDefault();
+  isResizingInfo.value = true;
+  infoPointerId.value = e.pointerId;
+  infoResizeHandleRef.value?.setPointerCapture(e.pointerId);
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+}
+
+function handleInfoResize(e: PointerEvent): void {
+  if (!isResizingInfo.value || e.buttons !== 1) {
+    stopInfoResize();
+    return;
+  }
+  const newWidth = e.clientX;
+  infoPanelWidth.value = Math.max(280, newWidth);
+}
+
+function stopInfoResize(): void {
+  if (!isResizingInfo.value) return;
+  isResizingInfo.value = false;
+  infoResizeHandleRef.value?.releasePointerCapture(infoPointerId.value);
   document.body.style.cursor = "";
   document.body.style.userSelect = "";
 }
@@ -933,6 +964,16 @@ onBeforeUnmount(() => {
     </main>
 
     <div
+      ref="infoResizeHandleRef"
+      class="info-panel-resize-handle"
+      :style="{ left: `${infoPanelWidth}px` }"
+      @pointerdown="startInfoResize"
+      @pointermove="handleInfoResize"
+      @pointerup="stopInfoResize"
+      @pointercancel="stopInfoResize"
+    />
+
+    <div
       v-if="activeEvent"
       ref="resizeHandleRef"
       class="event-panel-resize-handle"
@@ -1006,12 +1047,17 @@ onBeforeUnmount(() => {
 .layout-shell {
   display: grid;
   height: 100vh;
-  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   position: relative;
   overflow: hidden;
 }
 
 .info-panel {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 100vh;
+  width: v-bind("`${infoPanelWidth}px`");
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
@@ -1214,6 +1260,25 @@ onBeforeUnmount(() => {
   background: rgba(36, 68, 92, 0.35);
 }
 
+.info-panel-resize-handle {
+  position: fixed;
+  top: 0;
+  width: 6px;
+  height: 100vh;
+  cursor: col-resize;
+  z-index: 6;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.info-panel-resize-handle:hover {
+  background: rgba(36, 68, 92, 0.2);
+}
+
+.info-panel-resize-handle:active {
+  background: rgba(36, 68, 92, 0.35);
+}
+
 .event-panel {
   position: fixed;
   top: 0;
@@ -1307,6 +1372,7 @@ onBeforeUnmount(() => {
 .map-panel {
   position: relative;
   min-height: 0;
+  margin-left: v-bind("`${infoPanelWidth}px`");
 }
 
 .map-search-panel {
@@ -1553,6 +1619,18 @@ onBeforeUnmount(() => {
 
   .event-panel-resize-handle {
     display: none;
+  }
+
+  .info-panel {
+    width: 100vw;
+  }
+
+  .info-panel-resize-handle {
+    display: none;
+  }
+
+  .map-panel {
+    margin-left: 0;
   }
 
   .event-panel-actions {
