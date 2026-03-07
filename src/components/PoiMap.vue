@@ -15,6 +15,7 @@ import {
   datasetToFeatureCollection,
   filterFeaturesByBounds,
   getDatasetBounds,
+  portableTextToPlainText,
   toLngLat,
 } from "../lib/poiToGeoJson";
 import type {
@@ -97,6 +98,7 @@ const loadError = ref("");
 const allFeatures = ref<PoiFeature[]>([]);
 const allPeople = ref<PersonRecord[]>([]);
 const isSelectedDescriptionExpanded = ref(false);
+const isActivePersonDescriptionExpanded = ref(false);
 const isPopupDescriptionExpanded = ref(false);
 const selectedOrganization = ref("");
 const selectedDistrict = ref("");
@@ -165,6 +167,16 @@ const selectedDescriptionPreview = computed(() =>
   getDescriptionPreview(
     selectedDescription.value,
     isSelectedDescriptionExpanded.value,
+  ),
+);
+const activePersonDescription = computed(() =>
+  portableTextToPlainText(activePerson.value?.description ?? null) ||
+  "Ingen beskrivelse tilgjengelig.",
+);
+const activePersonDescriptionPreview = computed(() =>
+  getDescriptionPreview(
+    activePersonDescription.value,
+    isActivePersonDescriptionExpanded.value,
   ),
 );
 const selectedFeatureUrl = computed(() => {
@@ -696,6 +708,7 @@ function closeDetails(updateUrl = true): void {
   activeEvent.value = null;
   activePerson.value = null;
   isSelectedDescriptionExpanded.value = false;
+  isActivePersonDescriptionExpanded.value = false;
   isPopupDescriptionExpanded.value = false;
   popup.value?.remove();
   popup.value = null;
@@ -713,6 +726,12 @@ function closeHoverPopup(): void {
 function openEvent(event: PoiEvent): void {
   activeEvent.value = event;
   activePerson.value = null;
+  isActivePersonDescriptionExpanded.value = false;
+  writeUrlState();
+}
+
+function openPersonEvent(event: PoiEvent): void {
+  activeEvent.value = event;
   writeUrlState();
 }
 
@@ -725,6 +744,7 @@ function closeSidePanel(): void {
 
   if (activePerson.value) {
     activePerson.value = null;
+    isActivePersonDescriptionExpanded.value = false;
     writeUrlState();
     return;
   }
@@ -931,10 +951,12 @@ function focusFeature(feature: PoiFeature): void {
 }
 
 function openFilterMatch(match: FilterMatch): void {
+  featureFilterQuery.value = "";
+
   if (match.kind === "person") {
-    focusFeature(match.feature);
     activePerson.value = match.person;
     activeEvent.value = null;
+    isActivePersonDescriptionExpanded.value = false;
     writeUrlState();
     return;
   }
@@ -962,6 +984,7 @@ function openFeaturePopup(feature: PoiFeature): void {
   activeEvent.value = null;
   activePerson.value = null;
   isSelectedDescriptionExpanded.value = false;
+  isActivePersonDescriptionExpanded.value = false;
   if (!isSameFeature) {
     isPopupDescriptionExpanded.value = false;
   }
@@ -1123,6 +1146,7 @@ function applyViewState(): void {
 
   if (person) {
     activePerson.value = person;
+    isActivePersonDescriptionExpanded.value = false;
   }
 
   if (!feature) {
@@ -1715,6 +1739,80 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-else>Ingen tilknyttede hendelser for dette punktet.</p>
+        </div>
+      </section>
+
+      <section v-else-if="activePerson" class="detail-card">
+        <p class="eyebrow">Person</p>
+        <h2>{{ activePerson.name }}</h2>
+        <p>
+          {{ activePersonDescriptionPreview.text }}
+          <button
+            v-if="activePersonDescriptionPreview.truncated"
+            type="button"
+            class="description-inline-toggle"
+            @click="isActivePersonDescriptionExpanded = true"
+          >
+            ...
+          </button>
+        </p>
+        <dl class="detail-list">
+          <div v-if="activePerson.secretName">
+            <dt>Dekknavn</dt>
+            <dd>{{ activePerson.secretName }}</dd>
+          </div>
+          <div v-if="activePerson.home">
+            <dt>Hjemsted</dt>
+            <dd>{{ activePerson.home }}</dd>
+          </div>
+          <div v-if="activePerson.birthYear">
+            <dt>Fodselsar</dt>
+            <dd>{{ activePerson.birthYear }}</dd>
+          </div>
+          <div>
+            <dt>Stasjoner</dt>
+            <dd>{{ activePerson.stations.map((station) => station.title).join(", ") || "Ingen" }}</dd>
+          </div>
+          <div>
+            <dt>Steder</dt>
+            <dd>{{ activePerson.locations.map((location) => location.title).join(", ") || "Ingen" }}</dd>
+          </div>
+        </dl>
+
+        <div class="event-section">
+          <div class="event-section-header">
+            <h3>Hendelser</h3>
+            <span>{{ activePerson.events.length }}</span>
+          </div>
+
+          <div v-if="activePerson.events.length" class="event-table-wrap">
+            <table class="event-table">
+              <thead>
+                <tr>
+                  <th>Dato</th>
+                  <th>Tittel</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="event in activePerson.events" :key="event.slug">
+                  <td>
+                    <span class="date-text">{{ formatEventDate(event.date) }}</span>
+                  </td>
+                  <td>
+                    <a
+                      href="#"
+                      class="event-title-link"
+                      @click.prevent="openPersonEvent(event)"
+                    >
+                      {{ event.title }}
+                    </a>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p v-else>Ingen tilknyttede hendelser for denne personen.</p>
         </div>
       </section>
 
