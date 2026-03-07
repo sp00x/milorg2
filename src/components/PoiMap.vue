@@ -40,8 +40,8 @@ const allFeatures = ref<PoiFeature[]>([]);
 const selectedOrganization = ref("");
 const selectedDistrict = ref("");
 const activeEvent = ref<PoiEvent | null>(null);
-const eventPanelWidth = ref(50);
-const isResizingEventPanel = ref(false);
+const eventPanelWidth = ref(Math.round(window.innerWidth * 0.35));
+const isResizing = ref(false);
 const placeSearchQuery = ref("");
 const placeSearchResults = ref<NominatimSearchResult[]>([]);
 const placeSearchError = ref("");
@@ -63,9 +63,6 @@ const activeEventUrl = computed(() => {
 
   return `https://norskmotstandsbevegelse.no/events/${activeEvent.value.slug}`;
 });
-const eventPanelStyle = computed(() => ({
-  width: `min(${eventPanelWidth.value}vw, 960px)`,
-}));
 const organizationOptions = computed(() =>
   Array.from(
     new Set(
@@ -252,30 +249,27 @@ function closeEventPanel(): void {
   writeUrlState();
 }
 
-function clampEventPanelWidth(nextWidth: number): number {
-  return Math.min(Math.max(nextWidth, 32), 90);
-}
-
-function startEventPanelResize(): void {
-  isResizingEventPanel.value = true;
+function startResize(e: MouseEvent): void {
+  e.preventDefault();
+  isResizing.value = true;
+  document.addEventListener("mousemove", handleResize);
+  document.addEventListener("mouseup", stopResize);
   document.body.style.cursor = "col-resize";
   document.body.style.userSelect = "none";
 }
 
-function stopEventPanelResize(): void {
-  isResizingEventPanel.value = false;
-  document.body.style.cursor = "";
-  document.body.style.userSelect = "";
+function handleResize(e: MouseEvent): void {
+  if (!isResizing.value) return;
+  const newWidth = window.innerWidth - e.clientX;
+  eventPanelWidth.value = Math.max(320, newWidth);
 }
 
-function handlePointerMove(event: MouseEvent): void {
-  if (!isResizingEventPanel.value) {
-    return;
-  }
-
-  const nextWidth =
-    ((window.innerWidth - event.clientX) / window.innerWidth) * 100;
-  eventPanelWidth.value = clampEventPanelWidth(nextWidth);
+function stopResize(): void {
+  isResizing.value = false;
+  document.removeEventListener("mousemove", handleResize);
+  document.removeEventListener("mouseup", stopResize);
+  document.body.style.cursor = "";
+  document.body.style.userSelect = "";
 }
 
 function formatEventDate(date: string): string {
@@ -663,9 +657,6 @@ function initializeMap(): void {
 }
 
 onMounted(() => {
-  window.addEventListener("mousemove", handlePointerMove);
-  window.addEventListener("mouseup", stopEventPanelResize);
-
   void (async () => {
     try {
       await loadDataset();
@@ -708,14 +699,13 @@ watch(placeSearchQuery, (nextQuery) => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("mousemove", handlePointerMove);
-  window.removeEventListener("mouseup", stopEventPanelResize);
-  stopEventPanelResize();
   cancelAnimationFrame(updateFrame);
   placeSearchController?.abort();
   closeDetails(false);
   map.value?.remove();
   map.value = null;
+  document.removeEventListener("mousemove", handleResize);
+  document.removeEventListener("mouseup", stopResize);
 });
 </script>
 
@@ -908,13 +898,18 @@ onBeforeUnmount(() => {
       </div>
     </main>
 
-    <aside v-if="activeEvent" class="event-panel" :style="eventPanelStyle">
-      <button
-        type="button"
-        class="event-panel-resizer"
-        aria-label="Resize event panel"
-        @mousedown.prevent="startEventPanelResize"
-      />
+    <div
+      v-if="activeEvent"
+      class="event-panel-resize-handle"
+      :style="{ right: `${eventPanelWidth}px` }"
+      @mousedown="startResize"
+    />
+
+    <aside
+      v-if="activeEvent"
+      class="event-panel"
+      :style="{ width: `${eventPanelWidth}px` }"
+    >
 
       <div class="event-panel-header">
         <div>
@@ -966,11 +961,6 @@ onBeforeUnmount(() => {
         />
       </div>
     </aside>
-    <div
-      v-if="isResizingEventPanel"
-      class="event-panel-resize-scrim"
-      aria-hidden="true"
-    />
   </div>
 </template>
 
@@ -1167,6 +1157,25 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
+.event-panel-resize-handle {
+  position: fixed;
+  top: 0;
+  width: 6px;
+  height: 100vh;
+  cursor: col-resize;
+  z-index: 6;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.event-panel-resize-handle:hover {
+  background: rgba(36, 68, 92, 0.2);
+}
+
+.event-panel-resize-handle:active {
+  background: rgba(36, 68, 92, 0.35);
+}
+
 .event-panel {
   position: fixed;
   top: 0;
@@ -1178,38 +1187,6 @@ onBeforeUnmount(() => {
   border-left: 1px solid rgba(36, 68, 92, 0.14);
   box-shadow: -18px 0 45px rgba(27, 36, 48, 0.14);
   z-index: 5;
-}
-
-.event-panel-resize-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 6;
-  cursor: col-resize;
-  background: transparent;
-}
-
-.event-panel-resizer {
-  position: absolute;
-  top: 0;
-  left: -8px;
-  width: 16px;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: col-resize;
-}
-
-.event-panel-resizer::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 6px;
-  width: 4px;
-  height: 56px;
-  border-radius: 999px;
-  background: rgba(36, 68, 92, 0.24);
-  transform: translateY(-50%);
 }
 
 .event-panel-header {
@@ -1536,7 +1513,7 @@ onBeforeUnmount(() => {
     width: 100vw;
   }
 
-  .event-panel-resizer {
+  .event-panel-resize-handle {
     display: none;
   }
 
