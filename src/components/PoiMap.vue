@@ -160,6 +160,10 @@ const isPopupDescriptionExpanded = ref(false);
 const selectedOrganization = ref("");
 const selectedDistrict = ref("");
 const featureFilterQuery = ref("");
+const mapScopes = ref({
+  locations: true,
+  stations: true,
+});
 const searchScopes = ref({
   locations: true,
   stations: true,
@@ -325,9 +329,21 @@ const filteredFeatures = computed(() =>
     const matchesDistrict =
       !selectedDistrict.value ||
       feature.properties.districts.includes(selectedDistrict.value);
-    const matchesSourceKind = isFeatureSearchEnabled(feature);
+    const matchesSourceKind = isFeatureMapEnabled(feature);
 
     return matchesOrganization && matchesDistrict && matchesSourceKind;
+  }),
+);
+const searchableFeatures = computed(() =>
+  allFeatures.value.filter((feature) => {
+    const matchesOrganization =
+      !selectedOrganization.value ||
+      feature.properties.organizations.includes(selectedOrganization.value);
+    const matchesDistrict =
+      !selectedDistrict.value ||
+      feature.properties.districts.includes(selectedDistrict.value);
+
+    return matchesOrganization && matchesDistrict;
   }),
 );
 const filterMatches = computed<FilterMatch[]>(() => {
@@ -342,7 +358,7 @@ const filterMatches = computed<FilterMatch[]>(() => {
 
   const matches: FilterMatch[] = [];
 
-  for (const feature of filteredFeatures.value) {
+  for (const feature of searchableFeatures.value) {
     if (
       isFeatureSearchEnabled(feature) &&
       normalizeSearchText(feature.properties.title).includes(query)
@@ -447,6 +463,8 @@ type ViewState = {
   district: string | null;
   locationsEnabled: boolean;
   stationsEnabled: boolean;
+  searchLocationsEnabled: boolean;
+  searchStationsEnabled: boolean;
   eventsEnabled: boolean;
   peopleEnabled: boolean;
 };
@@ -485,6 +503,12 @@ const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 const MIN_PLACE_RESULT_ZOOM = 11;
 const MIN_FILTER_RESULT_ZOOM = 13;
 const FILTER_RESULT_LIMIT = 20;
+
+function isFeatureMapEnabled(feature: PoiFeature): boolean {
+  return feature.properties.sourceKind === "location"
+    ? mapScopes.value.locations
+    : mapScopes.value.stations;
+}
 
 function isFeatureSearchEnabled(feature: PoiFeature): boolean {
   return feature.properties.sourceKind === "location"
@@ -786,6 +810,14 @@ function parseViewState(search: string): ViewState {
     true,
   );
   const stationsEnabled = parseBooleanSearchParam(params.get("stations"), true);
+  const searchLocationsEnabled = parseBooleanSearchParam(
+    params.get("searchLocations"),
+    true,
+  );
+  const searchStationsEnabled = parseBooleanSearchParam(
+    params.get("searchStations"),
+    true,
+  );
   const eventsEnabled = parseBooleanSearchParam(params.get("events"), true);
   const peopleEnabled = parseBooleanSearchParam(params.get("people"), true);
 
@@ -797,6 +829,8 @@ function parseViewState(search: string): ViewState {
     district,
     locationsEnabled,
     stationsEnabled,
+    searchLocationsEnabled,
+    searchStationsEnabled,
     eventsEnabled,
     peopleEnabled,
   };
@@ -840,16 +874,28 @@ function writeUrlState(): void {
     url.searchParams.delete("district");
   }
 
-  if (searchScopes.value.locations) {
+  if (mapScopes.value.locations) {
     url.searchParams.delete("locations");
   } else {
     url.searchParams.set("locations", "0");
   }
 
-  if (searchScopes.value.stations) {
+  if (mapScopes.value.stations) {
     url.searchParams.delete("stations");
   } else {
     url.searchParams.set("stations", "0");
+  }
+
+  if (searchScopes.value.locations) {
+    url.searchParams.delete("searchLocations");
+  } else {
+    url.searchParams.set("searchLocations", "0");
+  }
+
+  if (searchScopes.value.stations) {
+    url.searchParams.delete("searchStations");
+  } else {
+    url.searchParams.set("searchStations", "0");
   }
 
   if (searchScopes.value.events) {
@@ -1314,12 +1360,16 @@ function applyViewState(): void {
     district,
     locationsEnabled,
     stationsEnabled,
+    searchLocationsEnabled,
+    searchStationsEnabled,
     eventsEnabled,
     peopleEnabled,
   } = parseViewState(window.location.search);
 
-  searchScopes.value.locations = locationsEnabled;
-  searchScopes.value.stations = stationsEnabled;
+  mapScopes.value.locations = locationsEnabled;
+  mapScopes.value.stations = stationsEnabled;
+  searchScopes.value.locations = searchLocationsEnabled;
+  searchScopes.value.stations = searchStationsEnabled;
   searchScopes.value.events = eventsEnabled;
   searchScopes.value.people = peopleEnabled;
 
@@ -1750,7 +1800,7 @@ watch(placeSearchQuery, (nextQuery) => {
   placeSearchError.value = "";
 });
 
-watch([selectedOrganization, selectedDistrict, searchScopes], () => {
+watch([selectedOrganization, selectedDistrict, mapScopes, searchScopes], () => {
   writeUrlState();
 }, { deep: true });
 
@@ -1825,33 +1875,47 @@ onBeforeUnmount(() => {
           </label>
 
           <fieldset class="search-scope-controls">
-            <legend>Søk i</legend>
+            <legend>Kartfilter</legend>
             <label class="search-scope-option">
-              <input v-model="searchScopes.locations" type="checkbox" />
+              <input v-model="mapScopes.locations" type="checkbox" />
               <span>Lokasjoner</span>
             </label>
             <label class="search-scope-option">
-              <input v-model="searchScopes.stations" type="checkbox" />
+              <input v-model="mapScopes.stations" type="checkbox" />
               <span>Stasjoner</span>
-            </label>
-            <label class="search-scope-option">
-              <input v-model="searchScopes.events" type="checkbox" />
-              <span>Hendelser</span>
-            </label>
-            <label class="search-scope-option">
-              <input v-model="searchScopes.people" type="checkbox" />
-              <span>Personer</span>
             </label>
           </fieldset>
 
-          <label class="filter-field">
-            <input
-              v-model="featureFilterQuery"
-              type="search"
-              placeholder="Søk.."
-              spellcheck="false"
-            />
-          </label>
+          <div class="search-filter-box">
+            <label class="filter-field">
+              <input
+                v-model="featureFilterQuery"
+                type="search"
+                placeholder="Søk.."
+                spellcheck="false"
+              />
+            </label>
+
+            <fieldset class="search-scope-controls search-scope-controls--inside">
+              <legend>Søk i</legend>
+              <label class="search-scope-option">
+                <input v-model="searchScopes.locations" type="checkbox" />
+                <span>Lokasjoner</span>
+              </label>
+              <label class="search-scope-option">
+                <input v-model="searchScopes.stations" type="checkbox" />
+                <span>Stasjoner</span>
+              </label>
+              <label class="search-scope-option">
+                <input v-model="searchScopes.events" type="checkbox" />
+                <span>Hendelser</span>
+              </label>
+              <label class="search-scope-option">
+                <input v-model="searchScopes.people" type="checkbox" />
+                <span>Personer</span>
+              </label>
+            </fieldset>
+          </div>
         </div>
         <div v-if="featureFilterQuery.trim()" class="filter-results-card">
           <p v-if="filterMatches.length" class="filter-results-label">
@@ -2309,6 +2373,15 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 
+.search-filter-box {
+  display: grid;
+  gap: 0.7rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(36, 68, 92, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 252, 246, 0.72);
+}
+
 .search-scope-controls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2318,6 +2391,13 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(36, 68, 92, 0.12);
   border-radius: 14px;
   background: rgba(255, 252, 246, 0.72);
+}
+
+.search-scope-controls--inside {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .search-scope-controls legend {
