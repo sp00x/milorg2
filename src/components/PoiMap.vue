@@ -61,8 +61,60 @@ const SATELLITE_BASEMAP_STYLE: maplibregl.StyleSpecification = {
     },
   ],
 };
+const TERRARIUM_BASEMAP_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    "openstreetmap-raster": {
+      type: "raster",
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      attribution: "&copy; OpenStreetMap contributors",
+      maxzoom: 19,
+    },
+    "terrarium-dem": {
+      type: "raster-dem",
+      tiles: [
+        "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      ],
+      tileSize: 256,
+      encoding: "terrarium",
+      attribution: "Elevation tiles by Mapzen / AWS Terrain Tiles",
+      maxzoom: 15,
+    },
+  },
+  terrain: {
+    source: "terrarium-dem",
+    exaggeration: 1.35,
+  },
+  layers: [
+    {
+      id: "terrain-background",
+      type: "background",
+      paint: {
+        "background-color": "#d7e3d7",
+      },
+    },
+    {
+      id: "terrain-raster",
+      type: "raster",
+      source: "openstreetmap-raster",
+      minzoom: 0,
+      maxzoom: 22,
+    },
+    {
+      id: "terrain-hillshade",
+      type: "hillshade",
+      source: "terrarium-dem",
+      paint: {
+        "hillshade-exaggeration": 0.45,
+        "hillshade-highlight-color": "#fff8d6",
+        "hillshade-shadow-color": "#5c6870",
+      },
+    },
+  ],
+};
 
-type BasemapStyleId = "monochrome" | "color" | "satellite";
+type BasemapStyleId = "monochrome" | "color" | "satellite" | "terrain3d";
 
 type BasemapStyleDefinition = {
   id: BasemapStyleId;
@@ -85,6 +137,11 @@ const BASEMAP_STYLES: BasemapStyleDefinition[] = [
     id: "satellite",
     label: "Satellite",
     style: SATELLITE_BASEMAP_STYLE,
+  },
+  {
+    id: "terrain3d",
+    label: "3D Terrain",
+    style: TERRARIUM_BASEMAP_STYLE,
   },
 ];
 
@@ -590,6 +647,14 @@ function setBasemapStyle(styleId: BasemapStyleId): void {
   }
 
   map.value.setStyle(activeBasemapStyle.value.style);
+
+  if (styleId === "terrain3d") {
+    map.value.easeTo({
+      pitch: Math.max(map.value.getPitch(), 60),
+      bearing: map.value.getBearing() === 0 ? 20 : map.value.getBearing(),
+      duration: 900,
+    });
+  }
 }
 
 function toggleStyleMenu(): void {
@@ -1318,6 +1383,7 @@ function initializeMap(): void {
   const instance = new maplibregl.Map({
     container: mapElement.value,
     style: getBasemapStyleDefinition(activeBasemapStyleId.value).style,
+    maxPitch: 85,
     ...(hashState
       ? {
           center: toLngLat(hashState.center),
@@ -1630,6 +1696,16 @@ function initializeMap(): void {
   });
 
   map.value = instance;
+
+  if (activeBasemapStyleId.value === "terrain3d") {
+    instance.once("load", () => {
+      instance.easeTo({
+        pitch: 60,
+        bearing: 20,
+        duration: 0,
+      });
+    });
+  }
 }
 
 onMounted(() => {
@@ -2858,18 +2934,28 @@ onBeforeUnmount(() => {
 }
 
 :global(.map-style-option) {
+  appearance: none;
   padding: 0.6rem 0.75rem;
   border: 0;
-  border-radius: 10px;
+  border-radius: 0;
   background: transparent;
+  outline: none;
+  box-shadow: none;
   color: #24445c;
   font-weight: 500;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 :global(.map-style-option:hover) {
-  background: rgba(36, 68, 92, 0.08);
+  background: transparent;
+}
+
+:global(.map-style-option:focus),
+:global(.map-style-option:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
 :global(.map-style-option[data-active="true"]) {
